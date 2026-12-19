@@ -19164,7 +19164,7 @@ function getDebuggingInfo() {
 
 throwError = function (place, message, source, isExportable = true, isLogged = true) {
 	// add game version and active passage info at the start of the error box
-	const header = `${StartConfig.version} ${L10n.get("errorTitle")} (:: ${passage()}): `;
+	const header = `${StartConfig.displayVersion || StartConfig.version} ${L10n.get("errorTitle")} (:: ${passage()}): `;
 	// nested reports are implemented with military-grade stupidity, but informative enough for the screenshots
 	if (typeof message === "string")
 		message = message
@@ -22935,6 +22935,8 @@ const StartConfig = {
 	enableImages: true,
 	enableLinkNumberify: true,
 	version: "0.5.14.5 DoLP version",
+	// Shown on screen only. StartConfig.version stays unchanged so saves keep loading correctly.
+	displayVersion: "DoL 0.5.14.5 / Danny 0.7.0",
 	versionName: `"Quietus" edition`,
 	sneaky: false,
 	socialMediaEnabled: true,
@@ -219670,19 +219672,19 @@ function masturbationSlimeControl() {
 	}
 	return fragment;
 }
-</script><tw-passagedata pid="1" name="Downgrade Waiting Room" tags="" position="100,100" size="100,100">Welcome back to Degrees of Lewdity Plus &lt;&lt;- StartConfig.version&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;.
+</script><tw-passagedata pid="1" name="Downgrade Waiting Room" tags="" position="100,100" size="100,100">Welcome back to Degrees of Lewdity Plus &lt;&lt;- (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;.
 &lt;br&gt;&lt;br&gt;
 You have switched to an older version of the game, from &lt;&lt;- $saveVersions.last()&gt;&gt;, so we just want to confirm you know what you&#39;re doing.
 &lt;br&gt;&lt;br&gt;
 &lt;&lt;link [[Confirm|$passagePrev]]&gt;&gt;&lt;&lt;doVersionCheck&gt;&gt;&lt;&lt;/link&gt;&gt;
 &lt;br&gt;
-&lt;span class=&quot;red&quot;&gt;If you want to avoid potential issues, go back to the latest version.&lt;/span&gt;</tw-passagedata><tw-passagedata pid="2" name="Modded Waiting Room" tags="" position="225,100" size="100,100">Welcome back to Degrees of Lewdity &lt;&lt;- StartConfig.version&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;.
+&lt;span class=&quot;red&quot;&gt;If you want to avoid potential issues, go back to the latest version.&lt;/span&gt;</tw-passagedata><tw-passagedata pid="2" name="Modded Waiting Room" tags="" position="225,100" size="100,100">Welcome back to Degrees of Lewdity &lt;&lt;- (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;.
 &lt;br&gt;&lt;br&gt;
 You have switched from a modded version of the game, from &lt;&lt;- $saveVersions.last()&gt;&gt; back to Vanilla. &lt;span class=&quot;red&quot;&gt;This is dangerous, &#39;&#39;DO NOT&#39;&#39; report bugs to the Vanilla Developer Team.&lt;/span&gt;.
 &lt;br&gt;&lt;br&gt;
 &lt;&lt;link [[Confirm|$passagePrev]]&gt;&gt;&lt;&lt;doVersionCheck&gt;&gt;&lt;&lt;/link&gt;&gt;
 &lt;br&gt;
-&lt;span class=&quot;red&quot;&gt;If you want to avoid potential issues, create a new save or stay with the mod.&lt;/span&gt;</tw-passagedata><tw-passagedata pid="3" name="Vanilla Waiting Room" tags="" position="350,100" size="100,100">Welcome to Degrees of Lewdity Plus &lt;&lt;- StartConfig.version&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;!
+&lt;span class=&quot;red&quot;&gt;If you want to avoid potential issues, create a new save or stay with the mod.&lt;/span&gt;</tw-passagedata><tw-passagedata pid="3" name="Vanilla Waiting Room" tags="" position="350,100" size="100,100">Welcome to Degrees of Lewdity Plus &lt;&lt;- (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;&lt;if StartConfig.versionName&gt;&gt; &lt;&lt;print StartConfig.versionName&gt;&gt;&lt;&lt;/if&gt;&gt;!
 &lt;br&gt;&lt;br&gt;
 It seems you&#39;re transferring a save from Vanilla &lt;&lt;- $saveVersions.last()&gt;&gt; to DoLP. &lt;span class=&quot;gold&quot;&gt;Please check your game settings in a safe room like your bedroom to check DoLP Settings!&lt;/span&gt; Not doing this will result in you missing out on 99% of DoLP&#39;s content! DoLP is built on the idea of player control so nearly everything is a setting the player can change.
 &lt;br&gt;&lt;br&gt;
@@ -220589,7 +220591,7 @@ If you want to avoid trouble, &lt;span class=&quot;gold&quot;&gt;keep your allur
 &lt;&lt;/if&gt;&gt;
 
 &lt;&lt;run plusIncontinentStart()&gt;&gt;</tw-passagedata><tw-passagedata pid="7" name="Widgets Version Info" tags="widget" position="850,100" size="100,100">&lt;&lt;widget &quot;versioninfo&quot;&gt;&gt;
-	&lt;h3&gt;Degrees of Lewdity Plus &lt;&lt;print StartConfig.version&gt;&gt;&lt;/h3&gt;
+	&lt;h3&gt;Degrees of Lewdity Plus &lt;&lt;print (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;/h3&gt;
 
 	&lt;&lt;if StartConfig.versionName&gt;&gt;
 		&lt;h4&gt;&lt;&lt;print StartConfig.versionName&gt;&gt;&lt;/h4&gt;
@@ -229725,9 +229727,9 @@ as what&#39;s needed by the imagepack? */
 	&lt;&lt;if $options.playtime&gt;&gt;
 		Play Time: &lt;&lt;print msToTime(($saveDetails.playTime ? $saveDetails.playTime : 0) + ($saveDetails.loadTime ? new Date() - $saveDetails.loadTime : 0))&gt;&gt; |
 	&lt;&lt;/if&gt;&gt;
-	&lt;&lt;print StartConfig.version&gt;&gt;&lt;&lt;if StartConfig.sneaky&gt;&gt; SNEAKY&lt;&lt;/if&gt;&gt;
+	&lt;&lt;print (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;&lt;if StartConfig.sneaky&gt;&gt; SNEAKY&lt;&lt;/if&gt;&gt;
 &lt;/div&gt;
-&lt;div id=&quot;gameVersionDisplay2&quot;&gt;&lt;&lt;print StartConfig.version.slice(1)&gt;&gt;&lt;/div&gt;
+&lt;div id=&quot;gameVersionDisplay2&quot;&gt;&lt;&lt;print (StartConfig.displayVersion || StartConfig.version)&gt;&gt;&lt;/div&gt;
 &lt;&lt;if $passage isnot &quot;Start&quot;&gt;&gt;
 	&lt;div id=&quot;feat&quot;&gt;&lt;/div&gt;
 	&lt;div id=&quot;exportWarning&quot; @class=&quot;&#39;no-numberify &#39; + (!$statFreeze and Time.days gte $saveDetails.exported.days + $saveDetails.exported.frequency ? &#39;&#39;:&#39;hidden&#39;)&quot;&gt;
@@ -363723,7 +363725,7 @@ Wet (&lt;&lt;print $underupperwet&gt;&gt;)
 		&lt;&lt;/if&gt;&gt;
 		&lt;&lt;if $endeventerror isnot undefined&gt;&gt;
 			&lt;&lt;if $options.debugdisable is &quot;f&quot;&gt;&gt;
-				&lt;&lt;if $options.images is 1&gt;&gt;&lt;img class=&quot;layer-sexmouth&quot; src=&quot;img/ui/sym-awareness.png&quot;&gt;&lt;&lt;/if&gt;&gt;&lt;span class=&quot;red&quot;&gt;&lt;&lt;print StartConfig.version&gt;&gt; Error: An NPC generated on the &quot;$endeventerror&quot; passage broke free. Please inform Vrelnir. &lt;&lt;if $cheatsEnabled is true&gt;&gt;Disregard this if you&#39;ve just used a cheat.&lt;&lt;/if&gt;&gt;&lt;/span&gt;
+				&lt;&lt;if $options.images is 1&gt;&gt;&lt;img class=&quot;layer-sexmouth&quot; src=&quot;img/ui/sym-awareness.png&quot;&gt;&lt;&lt;/if&gt;&gt;&lt;span class=&quot;red&quot;&gt;&lt;&lt;print (StartConfig.displayVersion || StartConfig.version)&gt;&gt; Error: An NPC generated on the &quot;$endeventerror&quot; passage broke free. Please inform Vrelnir. &lt;&lt;if $cheatsEnabled is true&gt;&gt;Disregard this if you&#39;ve just used a cheat.&lt;&lt;/if&gt;&gt;&lt;/span&gt;
 				&lt;br&gt;&lt;br&gt;
 			&lt;&lt;/if&gt;&gt;
 			&lt;&lt;unset $endeventerror&gt;&gt;
