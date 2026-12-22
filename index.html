@@ -54592,6 +54592,7 @@ function eSelect(props) {
  * The current "doubleslider" macro creates a range from 0 to 100, with two sliders and three labels. The player moves the sliders to set the values of three variables,
  * which will add up to a total of 100%. The three variables are visually represented as the spaces between the sliders.
  */
+let overlapSliderCount = 0;
 Macro.add("doubleslider", {
 	handler() {
 		let [var1, var2, var3, leftcolor, middlecolor, rightcolor] = this.args;
@@ -54677,9 +54678,15 @@ Macro.add("doubleslider", {
 					Wikifier.setValue(sigil(var2), data.to - data.from);
 					Wikifier.setValue(sigil(var3), 100 - data.to);
 					// update the page to tell the user what the variables are
-					jQuery("#numberslider-value-" + elemId(var1)).text(data.from);
-					jQuery("#numberslider-value-" + elemId(var2)).text(data.to - data.from);
-					jQuery("#numberslider-value-" + elemId(var3)).text(100 - data.to);
+					// Look up labels by ID directly: dotted variable names (e.g. "settings.femaleNPCPenisChance")
+					// contain a ".", which jQuery would parse as an ID plus a class selector and match nothing.
+					const setLabel = (v, text) => {
+						const el = document.getElementById("numberslider-value-" + elemId(v));
+						if (el) el.textContent = text;
+					};
+					setLabel(var1, data.from);
+					setLabel(var2, data.to - data.from);
+					setLabel(var3, 100 - data.to);
 
 					// updateValues(data, "onChange");
 				},
@@ -54691,6 +54698,58 @@ Macro.add("doubleslider", {
 			updateValues(this.result, "drawHandles");
 		};
 		slider.callOnChange();
+		// Overlapping handles: when both handles start a drag on top of each other (e.g. the default
+		// 0% "both" share), ionRangeSlider puts the right ("to") handle on top, and it cannot move left
+		// past the left ("from") handle, so dragging left does nothing. Track such drags and, on the
+		// first horizontal move, hand the drag to the handle matching the drag direction.
+		const overlap = { pending: false, startX: 0, from: 0, to: 0 };
+		const pageX = e => {
+			const oe = e.originalEvent || e;
+			const t = oe.touches && oe.touches.length ? oe.touches : oe.changedTouches;
+			if (t && t.length) return t[0].pageX;
+			return typeof e.pageX === "number" ? e.pageX : null;
+		};
+		const onDown = e => {
+			overlap.pending = false;
+			const oe = e.originalEvent || e;
+			if (oe.button === 2) return;
+			if (slider.options.from !== slider.options.to) return;
+			const x = pageX(e);
+			if (x === null) return;
+			overlap.pending = true;
+			overlap.startX = x;
+			overlap.from = slider.options.from;
+			overlap.to = slider.options.to;
+		};
+		const onMove = e => {
+			if (!overlap.pending) return;
+			if (!slider.dragging || (slider.target !== "from" && slider.target !== "to")) {
+				overlap.pending = false;
+				return;
+			}
+			const x = pageX(e);
+			if (x === null) return;
+			const dx = x - overlap.startX;
+			if (dx === 0) return;
+			overlap.pending = false;
+			let target = dx < 0 ? "from" : "to";
+			// At the edges only one handle can move: at 0/0 only right, at 100/100 only left.
+			if (target === "from" && overlap.from <= slider.options.min) target = "to";
+			else if (target === "to" && overlap.to >= slider.options.max) target = "from";
+			if (slider.target !== target) {
+				slider.target = target;
+				slider.changeLevel(target);
+			}
+		};
+		const onUp = () => {
+			overlap.pending = false;
+		};
+		const count = overlapSliderCount++;
+		const ns = ".doublesliderOverlap" + count;
+		slider.$cache.s_from.add(slider.$cache.s_to).on("mousedown" + ns + " touchstart" + ns, onDown);
+		// Bound after ionRangeSlider's own body/window handlers, so they run after its pointerDown.
+		slider.$cache.body.on("mousemove" + ns + " touchmove" + ns, onMove);
+		slider.$cache.win.on("mouseup" + ns + " touchend" + ns + " touchcancel" + ns, onUp);
 	},
 });
 /* twine-user-script #88: "game/03-JavaScript/event-debug.js" */
@@ -228957,6 +229016,19 @@ as what&#39;s needed by the imagepack? */
 	&lt;&lt;modLI-init&gt;&gt;
 	&lt;&lt;modNewNamedNPCs&gt;&gt;
 
+	/* Vanilla 0.5.14 skin tones are 0-100 numbers. DoL+ defaults (e.g. Poppy&#39;s &quot;white&quot;) or older saves can
+	   still carry text tones after the one-time vanilla skinTone migration has run, which breaks the
+	   Named NPC skin-tone slider. Convert them on load for every Named NPC. */
+	&lt;&lt;if Array.isArray($NPCName)&gt;&gt;
+		&lt;&lt;for _skinNpc range $NPCName&gt;&gt;
+			&lt;&lt;if _skinNpc and _skinNpc.skincolour is &quot;white&quot;&gt;&gt;
+				&lt;&lt;set _skinNpc.skincolour to 0&gt;&gt;
+			&lt;&lt;elseif _skinNpc and _skinNpc.skincolour is &quot;black&quot;&gt;&gt;
+				&lt;&lt;set _skinNpc.skincolour to 70&gt;&gt;
+			&lt;&lt;/if&gt;&gt;
+		&lt;&lt;/for&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
+
 	/* Poppy LI data migration. Use the save&#39;s NPC index rather than the static alias index. */
 	&lt;&lt;if $objectVersion.poppyLIData is undefined or $objectVersion.poppyLIData lt 2&gt;&gt;
 		&lt;&lt;if $daily is undefined or $daily is null or typeof $daily isnot &quot;object&quot; or Array.isArray($daily)&gt;&gt;
@@ -247670,6 +247742,7 @@ Heavy work only runs when a slot is missing, mismatched, or carries vestige fiel
         function isHealthy(slot, name) {
             if (!slot || slot.nam !== name) return false;
             if (!slot.virginity || slot.virginity.vaginal === undefined) return false;
+            if (slot.skincolour === &quot;white&quot; || slot.skincolour === &quot;black&quot;) return false;
             if (name === &quot;Poppy&quot; &amp;&amp; (
                 typeof slot.patience !== &quot;number&quot; || Number.isNaN(slot.patience) ||
                 !slot.timer || typeof slot.timer !== &quot;object&quot; || Array.isArray(slot.timer) ||
@@ -247723,7 +247796,7 @@ Heavy work only runs when a slot is missing, mismatched, or carries vestige fiel
                 trust: 0, purity: 0, corruption: 0,
                 virginity: { vaginal: true, penile: true, anal: true, oral: true, handholding: true },
                 timer: {}, maxOrgasms: 1, orgasm: 0, promiscuity: 0,
-                skincolour: &quot;white&quot;, haircolour: &quot;brown&quot;, eyecolour: &quot;blue&quot;,
+                haircolour: &quot;brown&quot;, eyecolour: &quot;blue&quot;,
                 breastsize: 3, penissize: 0,
                 pregnancy: { type: &quot;none&quot;, timer: 0 }
             };
@@ -247758,6 +247831,9 @@ Heavy work only runs when a slot is missing, mismatched, or carries vestige fiel
                     if (slot.virginity[vk[j]] === undefined) slot.virginity[vk[j]] = true;
                 }
             }
+            /* Vanilla 0.5.14 stores skin tones as 0-100 numbers; convert legacy text tones. */
+            if (slot.skincolour === &quot;white&quot;) slot.skincolour = 0;
+            else if (slot.skincolour === &quot;black&quot;) slot.skincolour = 70;
             if (!slot.timer || typeof slot.timer !== &quot;object&quot; || Array.isArray(slot.timer)) slot.timer = {};
             if (name === &quot;Poppy&quot;) {
                 if (slot.timer.lastInteraction == null || slot.timer.lastInteraction === &quot;&quot;) slot.timer.lastInteraction = Time.date.timeStamp;
@@ -278598,7 +278674,7 @@ It will cost you
 			&lt;&lt;if $rng lte $mhermchance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to 0&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to 0&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.maleNPCVaginaChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($mhermchance || 0) + $settings.maleNPCVaginaChance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to 0&gt;&gt;
 			&lt;&lt;else&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to 0&gt;&gt;
@@ -278607,7 +278683,7 @@ It will cost you
 			&lt;&lt;if $rng lte $fhermchance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to 0&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to 0&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.femaleNPCPenisChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($fhermchance || 0) + $settings.femaleNPCPenisChance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to 0&gt;&gt;
 			&lt;&lt;else&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to 0&gt;&gt;
@@ -318977,7 +319053,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 				&lt;&lt;set $NPCList[_n].penis to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].gender to &quot;h&quot;&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.maleNPCVaginaChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($mhermchance || 0) + $settings.maleNPCVaginaChance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].vagina to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].gender to &quot;f&quot;&gt;&gt;
 			&lt;&lt;else&gt;&gt;
@@ -318989,7 +319065,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 				&lt;&lt;set $NPCList[_n].vagina to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].gender to &quot;h&quot;&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.femaleNPCPenisChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($fhermchance || 0) + $settings.femaleNPCPenisChance&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penis to &quot;clothed&quot;&gt;&gt;
 				&lt;&lt;set $NPCList[_n].gender to &quot;m&quot;&gt;&gt;
 			&lt;&lt;else&gt;&gt;
@@ -375324,7 +375400,12 @@ Zohar
 
 &lt;&lt;widget &quot;initnpcskinsingle&quot;&gt;&gt;
 	&lt;&lt;set _i to _args[0]&gt;&gt;
-	&lt;&lt;if $NPCName[_i].skincolour is undefined or _args[1] is &quot;skincolour&quot;&gt;&gt;
+	&lt;&lt;if $NPCName[_i].skincolour is &quot;white&quot;&gt;&gt;
+		&lt;&lt;set $NPCName[_i].skincolour to 0&gt;&gt;
+	&lt;&lt;elseif $NPCName[_i].skincolour is &quot;black&quot;&gt;&gt;
+		&lt;&lt;set $NPCName[_i].skincolour to 70&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
+	&lt;&lt;if $NPCName[_i].skincolour is undefined or (typeof $NPCName[_i].skincolour isnot &quot;number&quot;) or _args[1] is &quot;skincolour&quot;&gt;&gt;
 		&lt;&lt;set $NPCName[_i].skincolour to randomSkinTone()&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 &lt;&lt;/widget&gt;&gt;
@@ -375385,7 +375466,7 @@ Zohar
 		&lt;&lt;if $NPCName[_i].pronoun is &quot;m&quot;&gt;&gt;
 			&lt;&lt;if $rng lte $mhermchance&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;h&quot;&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.maleNPCVaginaChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($mhermchance || 0) + $settings.maleNPCVaginaChance&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;f&quot;&gt;&gt;
 			&lt;&lt;else&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;m&quot;&gt;&gt;
@@ -375393,7 +375474,7 @@ Zohar
 		&lt;&lt;elseif $NPCName[_i].pronoun is &quot;f&quot;&gt;&gt;
 			&lt;&lt;if $rng lte $fhermchance&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;h&quot;&gt;&gt;
-			&lt;&lt;elseif $rng lte $settings.femaleNPCPenisChance&gt;&gt;
+			&lt;&lt;elseif $rng lte ($fhermchance || 0) + $settings.femaleNPCPenisChance&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;m&quot;&gt;&gt;
 			&lt;&lt;else&gt;&gt;
 				&lt;&lt;set $NPCName[_i].gender to &quot;f&quot;&gt;&gt;
@@ -409445,6 +409526,13 @@ Alex helps you leave the vehicle and take your &lt;&lt;print $litter_size &gt; 1
 &lt;&lt;/widget&gt;&gt;
 
 &lt;&lt;widget &quot;npcSkinTone&quot;&gt;&gt;
+	&lt;&lt;if $NPCName[_npcId].skincolour is &quot;white&quot;&gt;&gt;
+		&lt;&lt;set $NPCName[_npcId].skincolour to 0&gt;&gt;
+	&lt;&lt;elseif $NPCName[_npcId].skincolour is &quot;black&quot;&gt;&gt;
+		&lt;&lt;set $NPCName[_npcId].skincolour to 70&gt;&gt;
+	&lt;&lt;elseif $NPCName[_npcId].skincolour isnot undefined and typeof $NPCName[_npcId].skincolour isnot &quot;number&quot;&gt;&gt;
+		&lt;&lt;unset $NPCName[_npcId].skincolour&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
 	&lt;&lt;if $NPCName[_npcId].skinType is &quot;ghost&quot;&gt;&gt;
 		&lt;span class=&quot;small-description&quot;&gt;Ghostly pale.&lt;/span&gt;
 	&lt;&lt;elseif $NPCName[_npcId].skincolour isnot undefined&gt;&gt;
