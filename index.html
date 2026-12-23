@@ -17454,7 +17454,7 @@ html[data-init=loading] #dol-load-status{display:block;position:relative;top:25%
 /* Stay above the password gate (z-index 999999) so "Starting the game" is visible until SugarCube removes the loading screen. */
 html[data-init=loading] #init-screen{z-index:1000000}
 </style>
-<script id="dol-load-progress" data-dol-html-bytes="0062751818">
+<script id="dol-load-progress" data-dol-html-bytes="0062755771">
 /* Loading screen text and real download progress.
    The game is one large HTML document. While it streams in, the parser adds nodes to the DOM as bytes
    arrive, so the amount parsed so far (measured from the DOM) tracks the amount downloaded.
@@ -29940,7 +29940,7 @@ function storeNPC(slot, name) {
 	const npc = V.NPCList[slot];
 	V.storedNPCs[key] = {
 		npc: {
-			adult: npc.adult,
+			plus20: npc.plus20,
 			breastsize: npc.breastsize,
 			breastdesc: npc.breastdesc,
 			breastsdesc: npc.breastsdesc,
@@ -29957,7 +29957,7 @@ function storeNPC(slot, name) {
 			pregnancyAvoidance: npc.pregnancyAvoidance,
 			pronoun: npc.pronoun,
 			skincolour: npc.skincolour,
-			teen: npc.teen,
+			plus18: npc.plus18,
 			type: npc.type,
 			vagina: npc.vagina,
 		},
@@ -69241,7 +69241,110 @@ function handleVersionResponse(response) {
 		}
 	}
 }
-/* twine-user-script #116: "game/03-JavaScript/npc-compressor.js" */
+/* twine-user-script #116: "game/03-JavaScript/npc-age-tags-migration.js" */
+/* DoL+: the NPC age flags were renamed from "teen"/"adult" to plus18/plus20.
+ * Older saves still carry the old keys on $NPCName entries, $NPCList entries, stored pregnancy NPCs
+ * ($storedNPCs[key].npc) and any other saved NPC object, so every loaded save, session and history
+ * moment is converted: the old values move to the new keys and the old keys are deleted.
+ * Idempotent, so it is safe to run on every passage. */
+(function () {
+	"use strict";
+
+	const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+	/* Move the legacy keys of one NPC object to the new names. Returns true if anything changed. */
+	function migrateNpcAgeTags(npc) {
+		if (!npc || typeof npc !== "object" || Array.isArray(npc)) return false;
+		const hasTeen = has(npc, "teen");
+		const hasAdult = has(npc, "adult");
+		if (!hasTeen && !hasAdult) return false;
+		const teen = hasTeen ? npc.teen : undefined;
+		const adult = hasAdult ? npc.adult : undefined;
+		if (!has(npc, "plus18")) {
+			if (teen !== undefined) npc.plus18 = teen;
+			else if (adult !== undefined) npc.plus18 = adult === 1 ? 0 : 1;
+			else npc.plus18 = 0;
+		}
+		if (!has(npc, "plus20")) {
+			if (adult !== undefined) npc.plus20 = adult;
+			else if (teen !== undefined) npc.plus20 = teen === 1 ? 0 : 1;
+			else npc.plus20 = 0;
+		}
+		if (hasTeen) delete npc.teen;
+		if (hasAdult) delete npc.adult;
+		return true;
+	}
+
+	/* Walk every object reachable from a set of story variables. NPC-looking objects only lose the old keys. */
+	function migrateVars(vars) {
+		if (!vars || typeof vars !== "object") return 0;
+		let changed = 0;
+		const seen = new WeakSet();
+		const stack = [vars];
+		while (stack.length) {
+			const obj = stack.pop();
+			if (!obj || typeof obj !== "object" || seen.has(obj)) continue;
+			seen.add(obj);
+			if (!Array.isArray(obj) && (has(obj, "teen") || has(obj, "adult")) && looksLikeNpc(obj)) {
+				if (migrateNpcAgeTags(obj)) changed++;
+			}
+			for (const key in obj) {
+				if (!has(obj, key)) continue;
+				const v = obj[key];
+				if (v && typeof v === "object") stack.push(v);
+			}
+		}
+		return changed;
+	}
+
+	/* Only touch objects that are NPCs, never unrelated data that happens to have a "teen"/"adult" key. */
+	function looksLikeNpc(obj) {
+		return (
+			has(obj, "pronoun") ||
+			has(obj, "nam") ||
+			has(obj, "fullDescription") ||
+			has(obj, "gender") ||
+			has(obj, "breastsize") ||
+			has(obj, "penissize") ||
+			has(obj, "insecurity")
+		);
+	}
+
+	/* Current moment plus every other moment in the session history (back/forward must not restore old keys). */
+	function migrateAll() {
+		let changed = 0;
+		if (typeof State !== "undefined" && State) {
+			if (Array.isArray(State.history)) {
+				for (const moment of State.history) if (moment) changed += migrateVars(moment.variables);
+			}
+			changed += migrateVars(State.variables);
+		}
+		return changed;
+	}
+
+	/* Every moment of a save being loaded, before it becomes the active state. */
+	function migrateSave(save) {
+		let changed = 0;
+		const history = save && save.state && Array.isArray(save.state.history) ? save.state.history : [];
+		for (const moment of history) if (moment) changed += migrateVars(moment.variables);
+		return changed;
+	}
+
+	window.plusMigrateNpcAgeTags = migrateNpcAgeTags;
+	window.plusMigrateNpcAgeVars = migrateVars;
+	window.plusMigrateNpcAgeTagsAll = migrateAll;
+
+	if (typeof Save !== "undefined" && Save.onLoad && typeof Save.onLoad.add === "function") {
+		Save.onLoad.add(save => {
+			try {
+				migrateSave(save);
+			} catch (e) {
+				console.error("NPC age tag migration failed", e);
+			}
+		});
+	}
+})();
+/* twine-user-script #117: "game/03-JavaScript/npc-compressor.js" */
 /**
  * Deprecated file, should not be deleted or edited
  * npcDecompressor is to be kept for legacy saves
@@ -69576,8 +69679,8 @@ const { npcDecompressor } = (function () {
 		npcItems.breastsdesc = breastsdesc;
 		npcItems.insecurity = insecurity;
 		npcItems.size = size;
-		npcItems.adult = adult;
-		npcItems.teen = teen;
+		npcItems.plus20 = adult;
+		npcItems.plus18 = teen;
 		npcItems.monster = monster || 0;
 		npcItems.claws = claws || null;
 		npcItems.skincolour = skincolour || null;
@@ -69643,7 +69746,7 @@ const { npcDecompressor } = (function () {
 	return { npcDecompressor };
 })();
 window.npcDecompressor = npcDecompressor;
-/* twine-user-script #117: "game/03-JavaScript/npc-memories.js" */
+/* twine-user-script #118: "game/03-JavaScript/npc-memories.js" */
 /**
  * Named NPC memories, stored in V.npcMemories by NPC name.
  * Please add memories here with a description. If it's not listed, adding, checking, or deleting the memory will throw.
@@ -71216,7 +71319,7 @@ const Memories = {
 	},
 };
 window.Memories = Memories;
-/* twine-user-script #118: "game/03-JavaScript/pathfinding.js" */
+/* twine-user-script #119: "game/03-JavaScript/pathfinding.js" */
 /**
  * @param {Array} start The coordinates of the starting point
  * @param {Array} end The coordinates of the destination
@@ -71544,7 +71647,7 @@ function aStarIsObstacle(coords, obstacles) {
 	return countMatchesInArray(coords, obstacles) > 0;
 }
 window.aStarIsObstacle = aStarIsObstacle;
-/* twine-user-script #119: "game/03-JavaScript/player.js" */
+/* twine-user-script #120: "game/03-JavaScript/player.js" */
 /**
  * Returns "herm" if player is a hermaphrodite; otherwise returns true if player's internal sense of gender doesn't match their given sex AND NPCs ignore genitals when considering sex.
  * Can be called in cases where the player's genitals do not align with their chosen gender, but they're not considered a crossdresser.
@@ -71597,7 +71700,7 @@ function isHermOrCrossdresser() {
 	return false;
 }
 window.isHermOrCrossdresser = isHermOrCrossdresser;
-/* twine-user-script #120: "game/03-JavaScript/plus-beast-art.js" */
+/* twine-user-script #121: "game/03-JavaScript/plus-beast-art.js" */
 /**
  * Combat-sprite fallbacks for New World beast types that have no unique art.
  * Never change $NPCList[n].type; only remap the type used to build image paths.
@@ -71706,7 +71809,7 @@ window.isHermOrCrossdresser = isHermOrCrossdresser;
 	if (typeof window !== "undefined") window.PlusBeastArt = api;
 	globalThis.PlusBeastArt = api;
 })();
-/* twine-user-script #121: "game/03-JavaScript/plus-transform-choice.js" */
+/* twine-user-script #122: "game/03-JavaScript/plus-transform-choice.js" */
 /**
  * Plus transformation choice helper.
  * Resolves which animal (or hybrid) transformation is displayed when several
@@ -72271,7 +72374,7 @@ window.isHermOrCrossdresser = isHermOrCrossdresser;
 	root.PlusTransform = PlusTransform;
 	if (typeof setup !== "undefined") setup.PlusTransform = PlusTransform;
 })(typeof globalThis !== "undefined" ? globalThis : this);
-/* twine-user-script #122: "game/03-JavaScript/proto.js" */
+/* twine-user-script #123: "game/03-JavaScript/proto.js" */
 /**
  * ############# PURE EVIL ###################
  * Overwrites JSON.parse and JSON.stringify to
@@ -72396,7 +72499,7 @@ JSON.revive = function (reviverClass, data) {
 	return nextVal;
 };
 */
-/* twine-user-script #123: "game/03-JavaScript/safereplace.js" */
+/* twine-user-script #124: "game/03-JavaScript/safereplace.js" */
 /* Adds a safety-net replace macro-pair to fix problems with <<replace>> */
 Macro.add("safereplace", {
 	tags: null,
@@ -72409,7 +72512,7 @@ Macro.add("safereplace", {
 		Wikifier.wikifyEval(`<<replace ${this.args[0]}>>${this.payload[0].contents}<</replace>>`);
 	},
 });
-/* twine-user-script #124: "game/03-JavaScript/save.js" */
+/* twine-user-script #125: "game/03-JavaScript/save.js" */
 const DoLSave = ((Story, Save) => {
 	"use strict";
 
@@ -75424,7 +75527,7 @@ function nukeNaNs(target = V) {
 	}
 }
 window.nukeNaNs = nukeNaNs;
-/* twine-user-script #125: "game/03-JavaScript/scroll-bar.js" */
+/* twine-user-script #126: "game/03-JavaScript/scroll-bar.js" */
 // Sidebar scroll resetting fix
 // When a passage is finished loading:
 $(document).on(":passageend", function (event) {
@@ -75454,7 +75557,7 @@ $(document).on(":passageend", function (event) {
 		setup.sidebarIsAtBottom = ((sidebar.scrollHeight - sidebar.scrollTop) < sidebar.clientHeight+10);
 	}); */
 });
-/* twine-user-script #126: "game/03-JavaScript/settings-ui.js" */
+/* twine-user-script #127: "game/03-JavaScript/settings-ui.js" */
 /* globals isBestialityOnForAnyCreature, getActivePregnancies */
 
 const monsterPresets = {
@@ -75808,7 +75911,7 @@ function setAllBeastsBestialityMode(mode) {
 	});
 }
 window.setAllBeastsBestialityMode = setAllBeastsBestialityMode;
-/* twine-user-script #127: "game/03-JavaScript/sexShopMenu.js" */
+/* twine-user-script #128: "game/03-JavaScript/sexShopMenu.js" */
 /* global isPossibleLoveInterest */
 
 /* Read this if you plan on modifying setup.sextoys
@@ -76718,7 +76821,7 @@ function updateSideBarMoney() {
 	Wikifier.wikifyEval("<<updatesidebarmoney>>");
 }
 window.updateSideBarMoney = updateSideBarMoney;
-/* twine-user-script #128: "game/03-JavaScript/sexToysInventory.js" */
+/* twine-user-script #129: "game/03-JavaScript/sexToysInventory.js" */
 const maxCarried = 5; // maximum player can carry
 
 function sexToysInventoryInit() {
@@ -77181,7 +77284,7 @@ function setLowerVisibility(desiredVisibility) {
 	Links.generateLinkNumbers($(".passage"));
 }
 window.setLowerVisibility = setLowerVisibility;
-/* twine-user-script #129: "game/03-JavaScript/sextoys.js" */
+/* twine-user-script #130: "game/03-JavaScript/sextoys.js" */
 function playerHasStrapon() {
 	return V.worn.under_lower.type.includes("strap-on") && V.worn.under_lower.state === "waist";
 }
@@ -77318,7 +77421,7 @@ function sexToysInventoryDelete(name, colour) {
 	console.log(`Deleted ${name} from inventory.`);
 }
 window.sexToysInventoryDelete = sexToysInventoryDelete;
-/* twine-user-script #130: "game/03-JavaScript/skin.js" */
+/* twine-user-script #131: "game/03-JavaScript/skin.js" */
 /* Move to player class later */
 
 const Sunscreen = (() => {
@@ -77745,7 +77848,7 @@ DefineMacro("tanningGainOutput", function () {
 });
 
 DefineMacroS("tanningPenaltiesOutput", Skin.tanningPenaltiesOutput);
-/* twine-user-script #131: "game/03-JavaScript/tabs.js" */
+/* twine-user-script #132: "game/03-JavaScript/tabs.js" */
 const Tab = class {
 	constructor(element, selectedClass) {
 		this.element = element;
@@ -77780,7 +77883,7 @@ const Tab = class {
 	}
 };
 window.Tab = Tab;
-/* twine-user-script #132: "game/03-JavaScript/tending.js" */
+/* twine-user-script #133: "game/03-JavaScript/tending.js" */
 window.plantSeedsInPlot = function (plot, plantType) {
 	plot.plant = plantType;
 	plot.stage = 1;
@@ -77812,7 +77915,7 @@ window.tendingInstaGrow = function (location) {
 window.unsetTendingVars = function () {
 	V.tendingvars = {};
 };
-/* twine-user-script #133: "game/03-JavaScript/text-helpers.js" */
+/* twine-user-script #134: "game/03-JavaScript/text-helpers.js" */
 /* returns text without diacritics, e.g. "Crème Brûlée" -> "Creme Brulee" */
 function removeDiacritics(text) {
 	return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
@@ -77833,7 +77936,7 @@ function normaliseFileName(text) {
 		.toLowerCase();
 }
 window.normaliseFileName = normaliseFileName;
-/* twine-user-script #134: "game/03-JavaScript/theme.js" */
+/* twine-user-script #135: "game/03-JavaScript/theme.js" */
 // eslint-disable-next-line no-var, no-unused-vars
 var ThemeManager = (() => {
 	/** @typedef {"dark" | "light" | "system-default"} ColorPreference */
@@ -77916,7 +78019,7 @@ var ThemeManager = (() => {
 		},
 	};
 })();
-/* twine-user-script #135: "game/03-JavaScript/time-macros.js" */
+/* twine-user-script #136: "game/03-JavaScript/time-macros.js" */
 function timeAfterXHours(hours) {
 	const date = new DateTime(Time.date);
 	date.addSeconds(hours * TimeConstants.secondsPerHour);
@@ -78061,7 +78164,7 @@ function printTime(minutes, numbersOnly) {
 }
 window.printTime = printTime;
 DefineMacroS("printTime", printTime);
-/* twine-user-script #136: "game/03-JavaScript/time.js" */
+/* twine-user-script #137: "game/03-JavaScript/time.js" */
 /* Time namespace
 	Use Time prefix when accessing any getters or functions (e.g. Time.second, Time.schoolDay, or Time.getLastDayOfMonth(), etc.)
 	Getters: (Most of these are being used in one way or another)
@@ -81153,7 +81256,7 @@ function passRentTick() {
 		}
 	}
 }
-/* twine-user-script #137: "game/03-JavaScript/transformations-state.js" */
+/* twine-user-script #138: "game/03-JavaScript/transformations-state.js" */
 class Transformations {
 	static get defaults() {
 		return Object.freeze({
@@ -81167,7 +81270,7 @@ class Transformations {
 	}
 }
 window.Transformations = Transformations;
-/* twine-user-script #138: "game/03-JavaScript/transformations-ui.js" */
+/* twine-user-script #139: "game/03-JavaScript/transformations-ui.js" */
 const TransformationsInterface = (() => {
 	"use strict";
 
@@ -81324,7 +81427,7 @@ const TransformationsInterface = (() => {
 	};
 })();
 window.TransformationsInterface = TransformationsInterface;
-/* twine-user-script #139: "game/03-JavaScript/ui-radiovar.js" */
+/* twine-user-script #140: "game/03-JavaScript/ui-radiovar.js" */
 /*
  * Usage:
  * <<radiovar VARNAME VALUE [LABEL]>> ONCHANGE <</radiovar>>
@@ -81360,7 +81463,7 @@ Macro.add("radiovar", {
 		e.appendTo(this.output);
 	},
 });
-/* twine-user-script #140: "game/03-JavaScript/ui-sidebar-swipe.js" */
+/* twine-user-script #141: "game/03-JavaScript/ui-sidebar-swipe.js" */
 /* Sidebar swipe */
 document.addEventListener("touchstart", handleTouchStart, false);
 document.addEventListener("touchmove", handleTouchMove, false);
@@ -81411,7 +81514,7 @@ function handleTouchMove(ev) {
 		yDown = null;
 	}
 }
-/* twine-user-script #141: "game/03-JavaScript/ui.js" */
+/* twine-user-script #142: "game/03-JavaScript/ui.js" */
 /* globals hasSexStat, sexStatNameMapper, heatRutSexStatModifier, drunkSexStatModifier */
 
 function overlayShowHide(elementId) {
@@ -82055,7 +82158,7 @@ $(document).on(":passagerender", function (ev) {
 	});
 	updateToggleAllDropdownsLabel(ev.content);
 });
-/* twine-user-script #142: "game/03-JavaScript/wardrobe-actions.js" */
+/* twine-user-script #143: "game/03-JavaScript/wardrobe-actions.js" */
 // @ts-check
 
 /**
@@ -82269,7 +82372,7 @@ function getWornSlotBlockedByCurse(item) {
 	return [item.slot, ...getOutfitPieces(item).map(piece => piece.slot)].find(slot => getCursedWornSlot(slot));
 }
 window.getWornSlotBlockedByCurse = getWornSlotBlockedByCurse;
-/* twine-user-script #143: "game/03-JavaScript/wardrobe-clothing-sets.js" */
+/* twine-user-script #144: "game/03-JavaScript/wardrobe-clothing-sets.js" */
 // @ts-check
 
 /**
@@ -82571,7 +82674,7 @@ function bindClothingSetDrag() {
 }
 
 bindClothingSetDrag();
-/* twine-user-script #144: "game/03-JavaScript/wardrobe-list.js" */
+/* twine-user-script #145: "game/03-JavaScript/wardrobe-list.js" */
 // @ts-check
 
 /**
@@ -83055,7 +83158,7 @@ $(document)
 		row.addClass("notransition action-flash");
 		setTimeout(() => row.removeClass("notransition action-flash"), 100);
 	});
-/* twine-user-script #145: "game/03-JavaScript/weather/01-setup/canvas-settings.js" */
+/* twine-user-script #146: "game/03-JavaScript/weather/01-setup/canvas-settings.js" */
 setup.SkySettings = {
 	lightsTime: {
 		on: 19,
@@ -83190,7 +83293,7 @@ setup.SkySettings = {
 		},
 	},
 };
-/* twine-user-script #146: "game/03-JavaScript/weather/01-setup/location-images.js" */
+/* twine-user-script #147: "game/03-JavaScript/weather/01-setup/location-images.js" */
 // @ts-check
 
 /*
@@ -87846,7 +87949,7 @@ setup.LocationImages = {
 		},
 	},
 };
-/* twine-user-script #147: "game/03-JavaScript/weather/01-setup/weather-bindings.js" */
+/* twine-user-script #148: "game/03-JavaScript/weather/01-setup/weather-bindings.js" */
 /*
 	Bind a value to the sky canvas.
 	If the value changes - it will update the specified layer(s)
@@ -87977,7 +88080,7 @@ setup.WeatherBindings = {
 		layers: ["all"],
 	},
 };
-/* twine-user-script #148: "game/03-JavaScript/weather/01-setup/weather-config.js" */
+/* twine-user-script #149: "game/03-JavaScript/weather/01-setup/weather-config.js" */
 /**
  * Temperature Explanation:
  * 	Temperature calculations work by setting a number of key-points per month.
@@ -88405,7 +88508,7 @@ setup.WeatherGeneration = {
 		},
 	],
 };
-/* twine-user-script #149: "game/03-JavaScript/weather/01-setup/weather-descriptions.js" */
+/* twine-user-script #150: "game/03-JavaScript/weather/01-setup/weather-descriptions.js" */
 setup.WeatherDescriptions = {
 	type: {
 		clear: {
@@ -88644,7 +88747,7 @@ setup.WeatherDescriptions = {
 		}
 	},
 };
-/* twine-user-script #150: "game/03-JavaScript/weather/01-setup/weather-exceptions.js" */
+/* twine-user-script #151: "game/03-JavaScript/weather/01-setup/weather-exceptions.js" */
 /**
  * Add exceptions to weather key generation, to specify times in the year to be a certain weather type
  */
@@ -88663,7 +88766,7 @@ setup.WeatherExceptions = [
 		weatherType: "clear",
 	},
 ];
-/* twine-user-script #151: "game/03-JavaScript/weather/01-setup/weather-temperature.js" */
+/* twine-user-script #152: "game/03-JavaScript/weather/01-setup/weather-temperature.js" */
 /* Be careful when modifying the factors, as small changes can have big effects */
 setup.WeatherTemperature = {
 	thermometer: {
@@ -88738,7 +88841,7 @@ setup.WeatherTemperature = {
 		maxArousalGainMultiplier: 0.3,
 	},
 };
-/* twine-user-script #152: "game/03-JavaScript/weather/02-main/01-weather.js" */
+/* twine-user-script #153: "game/03-JavaScript/weather/02-main/01-weather.js" */
 const Weather = (() => {
 	/* Helper functions */
 	function getSunIntensity(time) {
@@ -88951,7 +89054,7 @@ const Weather = (() => {
 	};
 })();
 window.Weather = Weather;
-/* twine-user-script #153: "game/03-JavaScript/weather/02-main/02-body-temperature.js" */
+/* twine-user-script #154: "game/03-JavaScript/weather/02-main/02-body-temperature.js" */
 /**
  * Manages the body temperature of the player in the game.
  * Simulates the body's regulation of heat generation to maintain the base body temperature
@@ -89300,7 +89403,7 @@ Weather.BodyTemperature = (() => {
 		adjustTemperatureThresholds,
 	});
 })();
-/* twine-user-script #154: "game/03-JavaScript/weather/02-main/02-fog-generation.js" */
+/* twine-user-script #155: "game/03-JavaScript/weather/02-main/02-fog-generation.js" */
 /* fog-generation.js */
 
 /*
@@ -89584,7 +89687,7 @@ Weather.FogGeneration = (() => {
 		computeFogGoal,
 	});
 })();
-/* twine-user-script #155: "game/03-JavaScript/weather/02-main/02-overcast.js" */
+/* twine-user-script #156: "game/03-JavaScript/weather/02-main/02-overcast.js" */
 /* overcast.js */
 Weather.Overcast = (() => {
 	// Overcast reaches the goal overcast of the upcoming weather 75% of the way to the next keypoint, allowing overcast to be an
@@ -89667,7 +89770,7 @@ Weather.Overcast = (() => {
 		getOvercast,
 	});
 })();
-/* twine-user-script #156: "game/03-JavaScript/weather/02-main/02-temperature.js" */
+/* twine-user-script #157: "game/03-JavaScript/weather/02-main/02-temperature.js" */
 Weather.Temperature = (() => {
 	// Sets current temperate (at start of day) to this temperature
 	// However, the actual temperature might vary, since it interpolates to the next day's temperature during the day
@@ -90123,7 +90226,7 @@ Weather.Temperature = (() => {
 		},
 	});
 })();
-/* twine-user-script #157: "game/03-JavaScript/weather/02-main/02-weather-generation.js" */
+/* twine-user-script #158: "game/03-JavaScript/weather/02-main/02-weather-generation.js" */
 Weather.WeatherGeneration = (() => {
 	function isWeather(weatherType) {
 		return weatherType.toLowerCase() === getWeather().name.toLowerCase();
@@ -90442,7 +90545,7 @@ Weather.WeatherGeneration = (() => {
 		generate: generateWeather,
 	});
 })();
-/* twine-user-script #158: "game/03-JavaScript/weather/02-main/03-macros.js" */
+/* twine-user-script #159: "game/03-JavaScript/weather/02-main/03-macros.js" */
 Macro.add("skybox", {
 	handler() {
 		Weather.sidebar.skybox.appendTo(this.output);
@@ -90487,7 +90590,7 @@ Macro.add("weatherIcon", {
 		iconDiv.appendTo(this.output);
 	},
 });
-/* twine-user-script #159: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/orbit.js" */
+/* twine-user-script #160: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/orbit.js" */
 class Orbital {
 	constructor(setup, settings, date, expandFactor = 0.1) {
 		this.setup = setup;
@@ -90550,7 +90653,7 @@ class Orbital {
 	}
 }
 window.Orbital = Orbital;
-/* twine-user-script #160: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/sky-canvas.js" */
+/* twine-user-script #161: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/sky-canvas.js" */
 Weather.Renderer.Sky = class {
 	constructor(settings) {
 		this.Canvas = class extends BaseCanvas {
@@ -90749,7 +90852,7 @@ Weather.Renderer.Sky = class {
 		this.layers.get("moon")?.init();
 	}
 };
-/* twine-user-script #161: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Animation.js" */
+/* twine-user-script #162: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Animation.js" */
 Weather.Renderer.Animation = class Animation {
 	constructor(options) {
 		this.image = options.image;
@@ -90868,7 +90971,7 @@ Weather.Renderer.Animation = class Animation {
 		this.targetCanvas.ctx.drawImage(this.image, frameX, 0, width, height, this.startX, this.startY, width, height);
 	}
 };
-/* twine-user-script #162: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-AnimationGroup.js" */
+/* twine-user-script #163: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-AnimationGroup.js" */
 Weather.Renderer.AnimationGroup = class AnimationGroup {
 	constructor(options, onUpdate) {
 		this.lastUpdateTime = 0;
@@ -90948,7 +91051,7 @@ Weather.Renderer.AnimationGroup = class AnimationGroup {
 		}
 	}
 };
-/* twine-user-script #163: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Effect.js" */
+/* twine-user-script #164: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Effect.js" */
 Weather.Renderer.Effect = class Effect {
 	constructor(effect, condition, compositeOperation, params) {
 		this.params = params ?? {};
@@ -91124,7 +91227,7 @@ Weather.Renderer.Effect = class Effect {
 		}
 	}
 };
-/* twine-user-script #164: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Layer.js" */
+/* twine-user-script #165: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Layer.js" */
 Weather.Renderer.Layer = class Layer {
 	constructor(name, blur, zIndex = 0, animation = undefined) {
 		this.name = name;
@@ -91228,7 +91331,7 @@ Weather.Renderer.Layer = class Layer {
 		return errors;
 	}
 };
-/* twine-user-script #165: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Particle.js" */
+/* twine-user-script #166: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-Particle.js" */
 /**
  * A single particle that can be reused.
  *
@@ -91448,7 +91551,7 @@ Weather.Renderer.Particle = class Particle {
 		return this.age < this.lifetime && this.alpha > 0;
 	}
 };
-/* twine-user-script #166: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-ParticleEmitter.js" */
+/* twine-user-script #167: "game/03-JavaScript/weather/03-canvas/01-src/00-classes/weather-ParticleEmitter.js" */
 /**
  * Usage:
  * Grab your canvas context and the layer animationGroup:
@@ -91730,7 +91833,7 @@ Weather.Renderer.ParticleEmitter = class ParticleEmitter {
 		}
 	}
 };
-/* twine-user-script #167: "game/03-JavaScript/weather/03-canvas/01-src/00-layer-manager.js" */
+/* twine-user-script #168: "game/03-JavaScript/weather/03-canvas/01-src/00-layer-manager.js" */
 Weather.Renderer.Layers = (() => {
 	const layers = new Map();
 
@@ -91762,7 +91865,7 @@ Weather.Renderer.Layers = (() => {
 		add: addLayer,
 	};
 })();
-/* twine-user-script #168: "game/03-JavaScript/weather/03-canvas/01-src/01-effect-manager.js" */
+/* twine-user-script #169: "game/03-JavaScript/weather/03-canvas/01-src/01-effect-manager.js" */
 Weather.Renderer.Effects = (() => {
 	const effects = new Map();
 
@@ -91783,7 +91886,7 @@ Weather.Renderer.Effects = (() => {
 		add: addEffect,
 	};
 })();
-/* twine-user-script #169: "game/03-JavaScript/weather/03-canvas/01-src/01-main/00-main.js" */
+/* twine-user-script #170: "game/03-JavaScript/weather/03-canvas/01-src/01-main/00-main.js" */
 /* Create the sky canvas instance */
 Weather.sidebar = new Weather.Renderer.Sky({
 	id: "canvasSkybox",
@@ -91810,7 +91913,7 @@ Weather.sidebar = new Weather.Renderer.Sky({
 		"fireworks",
 	],
 });
-/* twine-user-script #170: "game/03-JavaScript/weather/03-canvas/01-src/01-main/00-thermometer.js" */
+/* twine-user-script #171: "game/03-JavaScript/weather/03-canvas/01-src/01-main/00-thermometer.js" */
 Weather.Thermometer = (() => {
 	const temperature = {
 		min: 34,
@@ -91978,7 +92081,7 @@ Weather.Thermometer = (() => {
 		update,
 	});
 })();
-/* twine-user-script #171: "game/03-JavaScript/weather/03-canvas/01-src/01-main/01-events.js" */
+/* twine-user-script #172: "game/03-JavaScript/weather/03-canvas/01-src/01-main/01-events.js" */
 /* Initialise sky canvas on loading a save */
 $(document).on(":onloadsave", () => {
 	if (!Weather.sidebar?.loaded.value) return;
@@ -92088,7 +92191,7 @@ $(document).one(":passagerender", () => {
 	if (!StartConfig.enableImages) return;
 	Weather.Thermometer.load();
 });
-/* twine-user-script #172: "game/03-JavaScript/weather/03-canvas/01-src/01-main/02-tooltips.js" */
+/* twine-user-script #173: "game/03-JavaScript/weather/03-canvas/01-src/01-main/02-tooltips.js" */
 Weather.Tooltips = (() => {
 	function skybox(element = Weather.sidebar.skybox) {
 		// Maybe not hardcode this here
@@ -92171,7 +92274,7 @@ Weather.Tooltips = (() => {
 		thermometer,
 	};
 })();
-/* twine-user-script #173: "game/03-JavaScript/weather/03-canvas/01-src/01-observables.js" */
+/* twine-user-script #174: "game/03-JavaScript/weather/03-canvas/01-src/01-observables.js" */
 Weather.Observables = (() => {
 	// Schedules the updates so that the same layers don't update multiple times by different bindings
 	// Uses promises since scheduled code is sometimes asyncronous
@@ -92271,7 +92374,7 @@ Weather.Observables = (() => {
 		checkForUpdate: setBindings,
 	};
 })();
-/* twine-user-script #174: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-clouds.js" */
+/* twine-user-script #175: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-clouds.js" */
 Weather.Renderer.Effects.add({
 	name: "clouds",
 	defaultParameters: {
@@ -92543,7 +92646,7 @@ Weather.Renderer.Effects.add({
 		this.canvas.drawImage(this.effects[0].canvas.element);
 	},
 });
-/* twine-user-script #175: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-fireworks.js" */
+/* twine-user-script #176: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-fireworks.js" */
 /*
 	Fireworks! A shell rises, dies at its apex, and onDestroy spawns the burst there.
 */
@@ -93012,7 +93115,7 @@ Weather.Renderer.Effects.add({
 		this.scheduled = [];
 	},
 });
-/* twine-user-script #176: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-fog.js" */
+/* twine-user-script #177: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-fog.js" */
 // The fog effect is always trying to reach a specified number of particles, spawning new ones as
 //  needed and decreasing by having the particles leave the canvas, rather than redrawing when
 //  the number of particles changes. This is done so that we can have a persistent fog effect across
@@ -93170,7 +93273,7 @@ Weather.Renderer.Effects.add({
 		em.draw();
 	},
 });
-/* twine-user-script #177: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-generic.js" */
+/* twine-user-script #178: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-generic.js" */
 Weather.Renderer.Effects.add({
 	name: "gradiantGlow",
 	defaultParameters: {
@@ -93351,7 +93454,7 @@ Weather.Renderer.Effects.add({
 		this.canvas.ctx.fill();
 	},
 });
-/* twine-user-script #178: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-lightning.js" */
+/* twine-user-script #179: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-lightning.js" */
 Weather.Renderer.Effects.add({
 	name: "lightning",
 	defaultParameters: {
@@ -93859,7 +93962,7 @@ Weather.Renderer.Effects.add({
 // 		}
 // 	},
 // });
-/* twine-user-script #179: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-location.js" */
+/* twine-user-script #180: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-location.js" */
 Weather.Renderer.Effects.add({
 	name: "locationImage",
 	effects: [
@@ -94408,7 +94511,7 @@ Weather.Renderer.Effects.add({
 		}
 	},
 });
-/* twine-user-script #180: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-orbitals.js" */
+/* twine-user-script #181: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-orbitals.js" */
 /**
  * Renders an orbital object, such as the sun or moon, at a specified position.
  * Changes position on draw() based on the position binding.
@@ -94596,7 +94699,7 @@ Weather.Renderer.Effects.add({
 		this.canvas.drawImage(this.shadowCanvas.element, Math.round(x), Math.round(y));
 	},
 });
-/* twine-user-script #181: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-particles.js" */
+/* twine-user-script #182: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-particles.js" */
 Weather.Renderer.Effects.add({
 	name: "multiSmoke",
 
@@ -94760,7 +94863,7 @@ Weather.Renderer.Effects.add({
 		for (const em of this.emitters) em.draw();
 	},
 });
-/* twine-user-script #182: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-precipitation.js" */
+/* twine-user-script #183: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-precipitation.js" */
 Weather.Renderer.Effects.add({
 	name: "particleRain",
 
@@ -95230,7 +95333,7 @@ Weather.Renderer.Effects.add({
 		drawLine(this.fogTop, this.fogColor);
 	},
 });
-/* twine-user-script #183: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-sky.js" */
+/* twine-user-script #184: "game/03-JavaScript/weather/03-canvas/02-lib/00-effects/effects-sky.js" */
 /**
  * Sky gradient effect, simulating transitions between different times of day
  */
@@ -95456,7 +95559,7 @@ Weather.Renderer.Effects.add({
 		ctx.restore();
 	},
 });
-/* twine-user-script #184: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/banner-canvas-layers.js" */
+/* twine-user-script #185: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/banner-canvas-layers.js" */
 Weather.Renderer.Layers.add({
 	name: "bannerSky",
 	zIndex: 0,
@@ -96356,7 +96459,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #185: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-clouds.js" */
+/* twine-user-script #186: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-clouds.js" */
 Weather.Renderer.Layers.add({
 	name: "clouds",
 	zIndex: 6,
@@ -96652,7 +96755,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #186: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-fireworks.js" */
+/* twine-user-script #187: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-fireworks.js" */
 Weather.Renderer.Layers.add({
 	name: "fireworks",
 	animation: { updateRate: 33 },
@@ -96693,7 +96796,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #187: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-fog.js" */
+/* twine-user-script #188: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-fog.js" */
 Weather.Renderer.Layers.add({
 	name: "fog",
 	animation: { updateRate: 50 },
@@ -96765,7 +96868,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #188: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-lightning.js" */
+/* twine-user-script #189: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-lightning.js" */
 Weather.Renderer.Layers.add({
 	name: "lightningExtra",
 	animation: { updateRate: 50 },
@@ -96873,7 +96976,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #189: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-location.js" */
+/* twine-user-script #190: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-location.js" */
 Weather.Renderer.Layers.add({
 	name: "location",
 	zIndex: 9,
@@ -97079,7 +97182,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #190: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-moon.js" */
+/* twine-user-script #191: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-moon.js" */
 Weather.Renderer.Layers.add({
 	name: "moon",
 	zIndex: 3, // zIndex value
@@ -97253,7 +97356,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #191: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-precipitation.js" */
+/* twine-user-script #192: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-precipitation.js" */
 Weather.Renderer.Layers.add({
 	name: "precipitation",
 	zIndex: 10,
@@ -97538,7 +97641,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #192: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-sky.js" */
+/* twine-user-script #193: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-sky.js" */
 Weather.Renderer.Layers.add({
 	name: "sky",
 	zIndex: 0,
@@ -97663,7 +97766,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #193: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-starfield.js" */
+/* twine-user-script #194: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-starfield.js" */
 Weather.Renderer.Layers.add({
 	name: "starField",
 	zIndex: 1,
@@ -97753,7 +97856,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #194: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-sun.js" */
+/* twine-user-script #195: "game/03-JavaScript/weather/03-canvas/02-lib/01-layers/layer-sun.js" */
 Weather.Renderer.Layers.add({
 	name: "sun",
 	zIndex: 2,
@@ -97860,7 +97963,7 @@ Weather.Renderer.Layers.add({
 		},
 	],
 });
-/* twine-user-script #195: "game/04-Variables/canvasmodel-example.js" */
+/* twine-user-script #196: "game/04-Variables/canvasmodel-example.js" */
 /**
  * Example model, a 'xray-vaginal' and small part of 'close-vaginal' slots of sex animation.
  * See game/03-JavaScript/canvasmodel.js for API reference
@@ -98187,7 +98290,7 @@ Renderer.CanvasModels.sexdemo = {
 		},
 	},
 };
-/* twine-user-script #196: "game/04-Variables/canvasmodel-lighting.js" */
+/* twine-user-script #197: "game/04-Variables/canvasmodel-lighting.js" */
 const LightingCategory = {
 	sidebar: 0,
 	combat: 1,
@@ -98427,7 +98530,7 @@ Macro.add("configureCombatLighting", {
 		T.modeloptions.category = LightingCategory.combat;
 	},
 });
-/* twine-user-script #197: "game/04-Variables/canvasmodel-main.js" */
+/* twine-user-script #198: "game/04-Variables/canvasmodel-main.js" */
 /* eslint-disable no-undef */ // <- temporary until jewelry is fixed!!!!! -BEC
 /* globals normaliseFileName */
 /* eslint-disable jsdoc/no-undefined-types */
@@ -105979,7 +106082,7 @@ function redirectRemovedRingStep(setupItem) {
 	// writing to it would corrupt the shared clothing definition for the session.
 	return variable;
 }
-/* twine-user-script #198: "game/04-Variables/canvasmodel-patterns-api.js" */
+/* twine-user-script #199: "game/04-Variables/canvasmodel-patterns-api.js" */
 /* eslint-disable no-unused-vars */
 /**
  * GeneratedPattern = (options:object)=>CanvasImageSource.
@@ -106012,7 +106115,7 @@ Renderer.PatternProvider = function (spec) {
 	console.warn("Unknown pattern spec " + JSON.stringify(spec));
 	return null;
 };
-/* twine-user-script #199: "game/04-Variables/canvasmodel-patterns-lib.js" */
+/* twine-user-script #200: "game/04-Variables/canvasmodel-patterns-lib.js" */
 /*
 Example usage of image patterns:
 
@@ -106043,7 +106146,7 @@ registerGeneratedPattern("checkerboard", function (spec) {
 	canvas.fillRect(0, 4, 4, 4);
 	return canvas.canvas; // return HTMLCanvasElement of CanvasRenderingContext2D
 });
-/* twine-user-script #200: "game/04-Variables/colours.js" */
+/* twine-user-script #201: "game/04-Variables/colours.js" */
 setup.colours = {
 	// Canvas renderer filters applied to different sprite palettes
 	sprite_prefilters: {
@@ -108389,7 +108492,7 @@ $(document).on("mouseout", ".skinToneRange input[data-skin]", function () {
 $(document).on("change", ".skinToneRange input[data-skin]", function () {
 	setup.colours.settleSkinToneTip(this);
 });
-/* twine-user-script #201: "game/04-Variables/dance.js" */
+/* twine-user-script #202: "game/04-Variables/dance.js" */
 setup.dance = {
 	normal: {
 		cool: {
@@ -108513,7 +108616,7 @@ setup.dance = {
 		},
 	},
 };
-/* twine-user-script #202: "game/04-Variables/feats.js" */
+/* twine-user-script #203: "game/04-Variables/feats.js" */
 /* eslint-disable no-undef */
 /*
 	Key points
@@ -113082,7 +113185,7 @@ DefineMacro("applyFeatBoosts", applyFeatBoosts);
 Paste in the console to get the total number of vrelcoins
 Object.values(setup.feats).reduce((num, feat) => num + feat.difficulty, 0)
 */
-/* twine-user-script #203: "game/04-Variables/foodstuff.js" */
+/* twine-user-script #204: "game/04-Variables/foodstuff.js" */
 /* globals Dict */
 // @ts-check
 
@@ -116846,7 +116949,7 @@ function mergeModdedFoodstuff() {
 	});
 }
 window.mergeModdedFoodstuff = mergeModdedFoodstuff;
-/* twine-user-script #204: "game/04-Variables/hair-defs.js" */
+/* twine-user-script #205: "game/04-Variables/hair-defs.js" */
 /* Add new hairstyles here to indicate how styles will be ruffled */
 setup.hair = {
 	hairtype: [
@@ -117067,7 +117170,7 @@ function hairLengthStringToNumber(hairLength) {
 	}[hairLength];
 }
 window.hairLengthStringToNumber = hairLengthStringToNumber;
-/* twine-user-script #205: "game/04-Variables/shop.js" */
+/* twine-user-script #206: "game/04-Variables/shop.js" */
 setup.shopDetails = {
 	normal: {
 		name: "Normal",
@@ -117429,7 +117532,7 @@ setup.hairDetails = {
 		desc: "Hair gathered at the back of the head.",
 	},
 };
-/* twine-user-script #206: "game/04-Variables/tending-config.js" */
+/* twine-user-script #207: "game/04-Variables/tending-config.js" */
 function initTendingConfig() {
 	setup.tending = {
 		plot_base: {
@@ -117448,7 +117551,7 @@ function initTendingConfig() {
 	};
 }
 window.initTendingConfig = initTendingConfig;
-/* twine-user-script #207: "game/ModLI/Poppy/system.js" */
+/* twine-user-script #208: "game/ModLI/Poppy/system.js" */
 /* ==============================================================
  * POPPY CORE FUNCTIONS WERE MOVED HERE ON PURPOSE
  * ==============================================================
@@ -118200,7 +118303,7 @@ function poppyBadEndComfortDays(badEnd) {
 	return days < 1 ? 1 : days;
 }
 window.poppyBadEndComfortDays = poppyBadEndComfortDays;
-/* twine-user-script #208: "game/ModLI/modLI-setting.js" */
+/* twine-user-script #209: "game/ModLI/modLI-setting.js" */
 /* ------------------ ModLI shared helpers ------------------- */
 /* global ensureModLISettings, registerModLI */
 
@@ -118291,7 +118394,7 @@ window.getActivatedModLIs = function getActivatedModLIs() {
 
 /* Register built-in mod-exclusive LIs here */
 registerModLI("Poppy");
-/* twine-user-script #209: "game/ModLI/plus-needs/batch2.js" */
+/* twine-user-script #210: "game/ModLI/plus-needs/batch2.js" */
 /* Plus Needs content-batch 2: bus accidents, hospital clinic, named-NPC scenes,
  * weather flavour, flat life, and Robin moving in.
  * Named-NPC accident and diaper reactions have been removed; only generic
@@ -118904,7 +119007,7 @@ registerModLI("Poppy");
 		}
 	};
 })();
-/* twine-user-script #210: "game/ModLI/plus-needs/content.js" */
+/* twine-user-script #211: "game/ModLI/plus-needs/content.js" */
 /* Plus Needs content-batch helpers: weather, work breaks, infirmary, flat home, custody.
  * Continence-reputation world hooks are intentionally not added here; that item is being co-designed. */
 (function () {
@@ -119202,7 +119305,7 @@ registerModLI("Poppy");
 		return pick(lines);
 	};
 })();
-/* twine-user-script #211: "game/ModLI/plus-needs/laundry.js" */
+/* twine-user-script #212: "game/ModLI/plus-needs/laundry.js" */
 /* DoL+ laundry: a wardrobe-style screen. The player picks any clothing they own (from the wardrobes available here)
  * or are wearing, and washes it. Washing clears dirt, soiling and wetness; a cloth diaper is also emptied and loses its
  * failure state. A machine holds at most 10 pieces per wash.
@@ -119480,7 +119583,7 @@ registerModLI("Poppy");
 		return { ok: true, reason: "", washed, worn, cost, minutes: mode.minutes, exposure, chance, private: !!mode.exempt };
 	};
 })();
-/* twine-user-script #212: "game/ModLI/plus-needs/needs.js" */
+/* twine-user-script #213: "game/ModLI/plus-needs/needs.js" */
 /* Game time in seconds. The game keeps it in Time.date.timeStamp; there is no $timeStamp story variable. */
 window.plusNowTs = function () {
 	try {
@@ -123311,7 +123414,7 @@ window.plusNowTs = function () {
 		delete f.msg;
 	};
 })();
-/* twine-user-script #213: "game/ModLI/plus-needs/npc-accident.js" */
+/* twine-user-script #214: "game/ModLI/plus-needs/npc-accident.js" */
 /* DoL+ NPC accident events: now and then, while the player walks around a public place, a generic ADULT stranger has a
  * bladder or bowel accident nearby. The player may look away, offer help or ignore it. It is non-sexual, has no combat, and
  * never involves a named NPC, a student, anyone under 18, a school scene or Danny.
@@ -123375,11 +123478,11 @@ window.plusNowTs = function () {
 		v.plusNpcAcc = { kind, back: title || (typeof State !== "undefined" ? State.passage : "") || "High Street" };
 		return v.plusNpcAcc;
 	};
-	/* Only a generic adult stranger may ever be the one: adult, not teen/student, not named, not Danny, not in a school scene. */
+	/* Only a generic adult stranger may ever be the one: plus20 === 1, not plus18/student, not named, not Danny, not in a school scene. */
 	window.plusNpcAccidentNpcOk = function (npc) {
 		const v = V();
 		if (!npc || typeof npc !== "object") return false;
-		if (npc.adult !== 1 || npc.teen === 1 || npc.student || npc.nam) return false;
+		if (npc.plus20 !== 1 || npc.plus18 === 1 || npc.student || npc.nam) return false;
 		if (/student|teacher|pupil|school/i.test(str(npc.role))) return false;
 		const list = v && Array.isArray(v.NPCNameList) ? v.NPCNameList : [];
 		if ([npc.fullDescription, npc.name].map(str).some(id => id && (list.includes(id) || /danny/i.test(id)))) return false;
@@ -123414,10 +123517,10 @@ window.plusNowTs = function () {
 		});
 	}
 })();
-/* twine-user-script #214: "game/ModLI/plus-needs/npc-diaper.js" */
+/* twine-user-script #215: "game/ModLI/plus-needs/npc-diaper.js" */
 /* DoL+ NPC diapers: a World setting ($settings.npcDiaperChance, 0-100, default 0) gives generic adult NPCs a chance to
  * wear a diaper under their clothes. It is rolled once when a generic NPC is generated (generateNPC) and stored on the NPC
- * as plusDiaper. It is NEVER applied to named NPCs, to anyone under 18 or young-adult/student NPCs (npc.teen), to NPCs made
+ * as plusDiaper. It is NEVER applied to named NPCs, to anyone under 18 or young-adult/student NPCs (npc.plus18), to NPCs made
  * in school scenes, or to Danny. The flag is also re-checked whenever it is read, so a stale or hand-edited flag on one of
  * those NPCs is ignored. The only things it changes are two plain lines of text: a note about the NPC's clothing and a
  * mention when the NPC's lower clothing comes off in the existing undress text. Nothing else about the NPC changes. */
@@ -123448,9 +123551,9 @@ window.plusNowTs = function () {
 		if (npc.nam) return true;
 		return ids.some(id => list.includes(id) || /danny/i.test(id));
 	}
-	/* The game's own adult flag is what counts: adult === 1 and not teen. A young adult/student is teen === 1. */
+	/* The game's own plus20 flag is what counts: plus20 === 1 and not plus18. A young adult/student is plus18 === 1. */
 	function isAdult(npc) {
-		return npc.adult === 1 && npc.teen !== 1 && !npc.student;
+		return npc.plus20 === 1 && npc.plus18 !== 1 && !npc.student;
 	}
 	/* Scenes set in or about the school never get diapered NPCs, whatever the NPC's flags say. */
 	function inSchoolScene() {
@@ -123493,7 +123596,7 @@ window.plusNowTs = function () {
 		return window.plusNpcDiapered(npc) ? ", showing a diaper underneath" : "";
 	};
 })();
-/* twine-user-script #215: "game/ModLI/plus-needs/retire-danny.js" */
+/* twine-user-script #216: "game/ModLI/plus-needs/retire-danny.js" */
 /**
  * Quietly drop Danny from an old save. Official NNPCs stay at their
  * existing $NPCName indices: Danny was last in setup.NPCNameList, and
@@ -123621,7 +123724,7 @@ if (typeof window !== "undefined") {
 	window.plusRetireDanny = plusRetireDanny;
 	window.plusSanitizeNamedNpcRefs = plusSanitizeNamedNpcRefs;
 }
-/* twine-user-script #216: "game/base-clothing/ClothesItem.js" */
+/* twine-user-script #217: "game/base-clothing/ClothesItem.js" */
 class ClothesItem {
 	/* Index of Clothing | REQUIRED | MUST BE UNIQUE TO SLOT | INT */
 	index;
@@ -123992,7 +124095,7 @@ class ClothesItem {
 }
 
 window.ClothesItem = ClothesItem;
-/* twine-user-script #217: "game/base-clothing/canvasmodel-img.js" */
+/* twine-user-script #218: "game/base-clothing/canvasmodel-img.js" */
 /* eslint-disable no-undef */
 DefineMacro("modelprepare-player-body", function () {
 	T.disabled = ["disabled", "hidden"];
@@ -124785,7 +124888,7 @@ DefineMacro("modelprepare-player-clothes", function () {
 		}
 	}
 });
-/* twine-user-script #218: "game/base-clothing/clothing-earrings.js" */
+/* twine-user-script #219: "game/base-clothing/clothing-earrings.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -127163,7 +127266,7 @@ function initEarrings() {
 	setup.clothes.earrings.push(...setup.moddedClothes.earrings);
 }
 window.initEarrings = initEarrings;
-/* twine-user-script #219: "game/base-clothing/clothing-face.js" */
+/* twine-user-script #220: "game/base-clothing/clothing-face.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -128819,7 +128922,7 @@ function initFace() {
 	setup.clothes.face.push(...setup.moddedClothes.face);
 }
 window.initFace = initFace;
-/* twine-user-script #220: "game/base-clothing/clothing-feet.js" */
+/* twine-user-script #221: "game/base-clothing/clothing-feet.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -132169,7 +132272,7 @@ function initFeet() {
 	setup.clothes.feet.push(...setup.moddedClothes.feet);
 }
 window.initFeet = initFeet;
-/* twine-user-script #221: "game/base-clothing/clothing-genitals.js" */
+/* twine-user-script #222: "game/base-clothing/clothing-genitals.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 function initGenitals() {
@@ -132716,7 +132819,7 @@ function initGenitals() {
 	setup.clothes.genitals.push(...setup.moddedClothes.genitals);
 }
 window.initGenitals = initGenitals;
-/* twine-user-script #222: "game/base-clothing/clothing-handheld.js" */
+/* twine-user-script #223: "game/base-clothing/clothing-handheld.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 function initHandheld() {
@@ -134336,7 +134439,7 @@ function initHandheld() {
 	setup.clothes.handheld.push(...setup.moddedClothes.handheld);
 }
 window.initHandheld = initHandheld;
-/* twine-user-script #223: "game/base-clothing/clothing-hands.js" */
+/* twine-user-script #224: "game/base-clothing/clothing-hands.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -136875,7 +136978,7 @@ function initHands() {
 	setup.clothes.hands.push(...setup.moddedClothes.hands);
 }
 window.initHands = initHands;
-/* twine-user-script #224: "game/base-clothing/clothing-head.js" */
+/* twine-user-script #225: "game/base-clothing/clothing-head.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -142684,7 +142787,7 @@ function initHead() {
 	setup.clothes.head.push(...setup.moddedClothes.head);
 }
 window.initHead = initHead;
-/* twine-user-script #225: "game/base-clothing/clothing-legs.js" */
+/* twine-user-script #226: "game/base-clothing/clothing-legs.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -145189,7 +145292,7 @@ function initLegs() {
 	setup.clothes.legs.push(...setup.moddedClothes.legs);
 }
 window.initLegs = initLegs;
-/* twine-user-script #226: "game/base-clothing/clothing-lower.js" */
+/* twine-user-script #227: "game/base-clothing/clothing-lower.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -158878,7 +158981,7 @@ function initLower() {
 	setup.clothes.lower.push(...setup.moddedClothes.lower);
 }
 window.initLower = initLower;
-/* twine-user-script #227: "game/base-clothing/clothing-neck.js" */
+/* twine-user-script #228: "game/base-clothing/clothing-neck.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -164357,7 +164460,7 @@ function initNeck() {
 	setup.clothes.neck.push(...setup.moddedClothes.neck);
 }
 window.initNeck = initNeck;
-/* twine-user-script #228: "game/base-clothing/clothing-over-head.js" */
+/* twine-user-script #229: "game/base-clothing/clothing-over-head.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 function initOverHead() {
@@ -164471,7 +164574,7 @@ function initOverHead() {
 	setup.clothes.over_head.push(...setup.moddedClothes.over_head);
 }
 window.initOverHead = initOverHead;
-/* twine-user-script #229: "game/base-clothing/clothing-over-lower.js" */
+/* twine-user-script #230: "game/base-clothing/clothing-over-lower.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 function initOverLower() {
@@ -164720,7 +164823,7 @@ function initOverLower() {
 	setup.clothes.over_lower.push(...setup.moddedClothes.over_lower);
 }
 window.initOverLower = initOverLower;
-/* twine-user-script #230: "game/base-clothing/clothing-over-upper.js" */
+/* twine-user-script #231: "game/base-clothing/clothing-over-upper.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 /* word - widget will output "a" if "a" and nothing if "n". eg - You are wearing <<a>> hat. You are wearing <<a>> shorts.
@@ -164954,7 +165057,7 @@ function initOverUpper() {
 	setup.clothes.over_upper.push(...setup.moddedClothes.over_upper);
 }
 window.initOverUpper = initOverUpper;
-/* twine-user-script #231: "game/base-clothing/clothing-props.js" */
+/* twine-user-script #232: "game/base-clothing/clothing-props.js" */
 // @ts-check
 /* globals PropSetup normaliseKey normaliseFileName */
 
@@ -165811,7 +165914,7 @@ function initProps() {
 	Object.assign(setup.props, setup.moddedProps);
 }
 window.initProps = initProps;
-/* twine-user-script #232: "game/base-clothing/clothing-rings.js" */
+/* twine-user-script #233: "game/base-clothing/clothing-rings.js" */
 // @ts-check
 /* For any item that has a colour-combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -176426,7 +176529,7 @@ function initRings() {
 	setup.clothes.rings.push(...setup.moddedClothes.rings);
 }
 window.initRings = initRings;
-/* twine-user-script #233: "game/base-clothing/clothing-special.js" */
+/* twine-user-script #234: "game/base-clothing/clothing-special.js" */
 // @ts-check
 // prettier-ignore
 
@@ -177601,7 +177704,7 @@ function updateSpecialClothesNames(object) {
 	return ConversionObject.convert(object);
 }
 window.updateSpecialClothesNames = updateSpecialClothesNames;
-/* twine-user-script #234: "game/base-clothing/clothing-under-lower.js" */
+/* twine-user-script #235: "game/base-clothing/clothing-under-lower.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -180406,7 +180509,7 @@ function initUnderLower() {
 	setup.clothes.under_lower.push(...setup.moddedClothes.under_lower);
 }
 window.initUnderLower = initUnderLower;
-/* twine-user-script #235: "game/base-clothing/clothing-under-upper.js" */
+/* twine-user-script #236: "game/base-clothing/clothing-under-upper.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites.
 
@@ -182711,7 +182814,7 @@ function initUnderUpper() {
 	setup.clothes.under_upper.push(...setup.moddedClothes.under_upper);
 }
 window.initUnderUpper = initUnderUpper;
-/* twine-user-script #236: "game/base-clothing/clothing-upper.js" */
+/* twine-user-script #237: "game/base-clothing/clothing-upper.js" */
 // @ts-check
 /* For any item that has a colour_combat tag, set it to 0 if that item ever gets its own combat sprites. */
 /* word - widget will output "a" if "a" and nothing if "n". eg - You are wearing <<a>> hat. You are wearing <<a>> shorts.
@@ -198384,7 +198487,7 @@ function initUpper() {
 	setup.clothes.upper.push(...setup.moddedClothes.upper);
 }
 window.initUpper = initUpper;
-/* twine-user-script #237: "game/base-clothing/init.js" */
+/* twine-user-script #238: "game/base-clothing/init.js" */
 /* global initOverUpper, initOverLower, initUpper, initLower, initUnderUpper, initUnderLower, initGenitals, initOverHead, initHead, initFace, initNeck, initHands, initHandheld, initLegs, initFeet, initSpecialClothes, initProps, wardrobesUpdate, clothesDataTrimmerLoop, npcAssignClothesToSet */
 
 function clothingDataInit() {
@@ -199117,7 +199220,7 @@ function initNpcClothes() {
 	];
 }
 /* eslint-enable prettier/prettier */
-/* twine-user-script #238: "game/base-clothing/update-clothes.js" */
+/* twine-user-script #239: "game/base-clothing/update-clothes.js" */
 /**
  * Used for making clothes colour customisable.
  * Structured in such a way that primary and accessory colours
@@ -199981,7 +200084,7 @@ function wardrobesUpdate() {
 	}
 }
 DefineMacro("wardrobesUpdate", wardrobesUpdate);
-/* twine-user-script #239: "game/base-combat/actionsGeneration.js" */
+/* twine-user-script #240: "game/base-combat/actionsGeneration.js" */
 /* actionsGeneration macro conversion */
 /* global DefaultActions combatButtonAdjustments */
 
@@ -200062,7 +200165,7 @@ Macro.add("assignCombatDefaults", {
 		}
 	},
 });
-/* twine-user-script #240: "game/base-combat/speech.js" */
+/* twine-user-script #241: "game/base-combat/speech.js" */
 /*
  * Combat speech lines. A speaker is an NNPC ("Avery", "Whitney", etc.) or the player ("pc").
  * Each turn a speaker gathers the lines they can say into their own pool (T.speechPool[speaker]) and says one of them.
@@ -200349,7 +200452,7 @@ Macro.add("speechSay", {
 });
 
 window.hasSpeechLines = hasSpeechLines;
-/* twine-user-script #241: "game/base-combat/struggle.js" */
+/* twine-user-script #242: "game/base-combat/struggle.js" */
 function struggleSoftlockPrevent() {
 	if ((V.cheatsEnabled || V.debug) && V.cheatClothes && pcAreArmsBound("any")) {
 		Object.keys(V.struggle.enemy).forEach(enemy => {
@@ -200370,7 +200473,7 @@ Macro.add("struggle_softlock_prevent", {
 		this.output.append(fragment);
 	},
 });
-/* twine-user-script #242: "game/base-combat/tentacles/tentacle-combat.js" */
+/* twine-user-script #243: "game/base-combat/tentacles/tentacle-combat.js" */
 function sortTentaclesByDescription() {
 	const tentacles = Object.keys(V.tentacles)
 		.filter(t => !isNaN(t))
@@ -200381,7 +200484,7 @@ function sortTentaclesByDescription() {
 	});
 }
 window.sortTentaclesByDescription = sortTentaclesByDescription;
-/* twine-user-script #243: "game/base-system/effect.js" */
+/* twine-user-script #244: "game/base-system/effect.js" */
 function effectsWater(waterType = "liquid") {
 	const fragment = document.createDocumentFragment();
 
@@ -202903,7 +203006,7 @@ Macro.add("effects", {
 		Weather.Thermometer.load();
 	},
 });
-/* twine-user-script #244: "game/base-system/fame-changes.js" */
+/* twine-user-script #245: "game/base-system/fame-changes.js" */
 /* global paramError */
 
 /*
@@ -203239,7 +203342,7 @@ const Fame = {
 	sum: fameSum,
 };
 window.Fame = Fame;
-/* twine-user-script #245: "game/base-system/images.js" */
+/* twine-user-script #246: "game/base-system/images.js" */
 function gainSchoolStar(variable) {
 	if (V.settings.blindStatsEnabled) return document.createDocumentFragment();
 	const createElement = (type, clas, content) => {
@@ -203304,7 +203407,7 @@ function schoolStar(variable) {
 	return fragment;
 }
 window.schoolStar = schoolStar;
-/* twine-user-script #246: "game/base-system/questmarkers.js" */
+/* twine-user-script #247: "game/base-system/questmarkers.js" */
 const events = [
 	{
 		// event name for debugging and logging failures
@@ -203602,7 +203705,7 @@ Macro.add("questmarker", {
 		*/
 	},
 });
-/* twine-user-script #247: "game/base-system/stat-changes.js" */
+/* twine-user-script #248: "game/base-system/stat-changes.js" */
 /* global statDisplay */
 
 const statChange = (() => {
@@ -205341,7 +205444,7 @@ function paramError(functionName = "", param = "", value, expectedValues = "") {
 	);
 }
 window.paramError = paramError;
-/* twine-user-script #248: "game/base-system/text.js" */
+/* twine-user-script #249: "game/base-system/text.js" */
 /* eslint-disable no-undef */
 const statDisplay = {
 	statChange(statType, amount, textClasses, condition = () => true) {
@@ -206344,7 +206447,7 @@ statDisplay.create("gthuganger", () => statDisplay.statChange("Thug Anger", 1, "
 statDisplay.create("lthuganger", () => statDisplay.statChange("Thug Anger", -1, "green", () => V.bailey.thugs));
 statDisplay.create("llthuganger", () => statDisplay.statChange("Thug Anger", -2, "green", () => V.bailey.thugs));
 statDisplay.create("lllthuganger", () => statDisplay.statChange("Thug Anger", -3, "green", () => V.bailey.thugs));
-/* twine-user-script #249: "game/base-system/tools/dynamic-rendering.js" */
+/* twine-user-script #250: "game/base-system/tools/dynamic-rendering.js" */
 window.Dynamic = window.Dynamic || {};
 
 /**
@@ -206643,7 +206746,7 @@ Dynamic.createBoundHandler = (sourceHandler, ...valuesToInject) => {
 		throw e;
 	}
 };
-/* twine-user-script #250: "game/base-system/widgets.js" */
+/* twine-user-script #251: "game/base-system/widgets.js" */
 /* global isBaileyLookingForPlayer */
 function setfemininitymultiplierfromgender(gender) {
 	if (gender === "f") {
@@ -207569,7 +207672,7 @@ function wetAll(amount = 200) {
 	wetLower(amount);
 }
 DefineMacro("wetAll", wetAll);
-/* twine-user-script #251: "game/overworld-forest/loc-forestshop/gwylan-functions.js" */
+/* twine-user-script #252: "game/overworld-forest/loc-forestshop/gwylan-functions.js" */
 /* global numberOfFishCaught */
 
 /**
@@ -208679,7 +208782,7 @@ function getOrphanagePhotoLoss() {
 	return "noFolder";
 }
 window.getOrphanagePhotoLoss = getOrphanagePhotoLoss;
-/* twine-user-script #252: "game/overworld-forest/loc-forestshop/shop-hunt-functions.js" */
+/* twine-user-script #253: "game/overworld-forest/loc-forestshop/shop-hunt-functions.js" */
 /**
  * Returns an array of coordinates of the specified location
  *
@@ -209401,7 +209504,7 @@ function shopHuntActorColor(actor, flip = false) {
 	return colors[index];
 }
 window.shopHuntActorColor = shopHuntActorColor;
-/* twine-user-script #253: "game/overworld-forest/loc-lake/ivory/quietus/quietus.js" */
+/* twine-user-script #254: "game/overworld-forest/loc-lake/ivory/quietus/quietus.js" */
 /** Where the Ivory Wraith walks next from each place, on its way to the orphanage. */
 const quietusWalkRoute = {
 	"Lake Depths": "Lake Shallows",
@@ -210227,7 +210330,7 @@ function getQuietusTomorrow(date) {
 	return new DateTime(date).addDays(date.hour < 7 ? 0 : 1);
 }
 window.getQuietusTomorrow = getQuietusTomorrow;
-/* twine-user-script #254: "game/overworld-town/bike/bike.js" */
+/* twine-user-script #255: "game/overworld-town/bike/bike.js" */
 function bikeTime(destinationRegion) {
 	// Frost calculated aprox time for the distance based on how long it takes pc to walk to these locations
 	const townToTown = 1;
@@ -210655,7 +210758,7 @@ function bikeSecurity() {
 	}
 }
 window.bikeSecurity = bikeSecurity;
-/* twine-user-script #255: "game/overworld-town/loc-mma-gym/mma-functions.js" */
+/* twine-user-script #256: "game/overworld-town/loc-mma-gym/mma-functions.js" */
 /**
  * MMA SHIT BOYS
  *
@@ -210676,7 +210779,7 @@ function MMA(workout, gains) {
 	V.combatExtended[workout] = Math.clamp(V.combatExtended[workout], 0, 1000 * V.AMCTraits[workout]);
 }
 DefineMacro("MMA", MMA);
-/* twine-user-script #256: "game/overworld-town/loc-museum/paintings.js" */
+/* twine-user-script #257: "game/overworld-town/loc-museum/paintings.js" */
 function hcItemSetup() {
 	if (V.hcItems) {
 		V.hcItems = V.hcItems.filter(toKeep => toKeep.persists);
@@ -211021,7 +211124,7 @@ function hcChallengeColor(challenge) {
 	return colors[sets.indexOf(set)];
 }
 window.hcChallengeColor = hcChallengeColor;
-/* twine-user-script #257: "game/overworld-town/loc-school/library-functions.js" */
+/* twine-user-script #258: "game/overworld-town/loc-school/library-functions.js" */
 /**
  * Determine Kylar's location,
  * when Kylar has a centralised scheduling system, we could avoid logic specific to Kylar in the library-functions file.
@@ -211044,7 +211147,7 @@ function getKylarLibraryState() {
 	return "elsewhere";
 }
 window.getKylarLibraryState = getKylarLibraryState;
-/* twine-user-script #258: "game/overworld-town/special-avery/avery-functions.js" */
+/* twine-user-script #259: "game/overworld-town/special-avery/avery-functions.js" */
 /**
  * Evaluates if Avery is in a state of hunt or not
  *
@@ -211059,7 +211162,7 @@ function averyPayout() {
 	return (C.npc.Avery.love * 10 + V.endear * 10 + 10) * 100;
 }
 window.averyPayout = averyPayout;
-/* twine-user-script #259: "game/overworld-town/special-kylar/kylar-functions.js" */
+/* twine-user-script #260: "game/overworld-town/special-kylar/kylar-functions.js" */
 // @ts-check
 
 /**
@@ -211237,7 +211340,7 @@ function rollKylarLibraryStalkFlag() {
 	return result;
 }
 window.rollKylarLibraryStalkFlag = rollKylarLibraryStalkFlag;
-/* twine-user-script #260: "game/overworld-town/special-robin/robin-functions.js" */
+/* twine-user-script #261: "game/overworld-town/special-robin/robin-functions.js" */
 /**
  * Where Robin is right now, based on time, Robin's schedule, Bailey's punishments, and any location override.
  * Also stores the result in `_robin_location` for the passage to read.
@@ -211369,7 +211472,7 @@ function clearRobinHurt() {
 	V.robin.hurt.reasons = [];
 }
 window.clearRobinHurt = clearRobinHurt;
-/* twine-user-script #261: "game/overworld-town/special-sydney/sydney-functions.js" */
+/* twine-user-script #262: "game/overworld-town/special-sydney/sydney-functions.js" */
 // @ts-check
 
 /**
@@ -211385,7 +211488,7 @@ function getSydneyLoveNorm() {
 	return normalise(value, max);
 }
 window.getSydneyLoveNorm = getSydneyLoveNorm;
-/* twine-user-script #262: "game/overworld-underground/loc-mines/MineMaze.js" */
+/* twine-user-script #263: "game/overworld-underground/loc-mines/MineMaze.js" */
 class Coordinate {
 	/**
 	 * X value of location on grid.
@@ -211789,7 +211892,7 @@ function resetCoordinateMethods(obj) {
 	obj.possibleDirections = Coordinate.prototype.possibleDirections;
 	obj.proximityCheck = Coordinate.prototype.proximityCheck;
 }
-/* twine-user-script #263: "game/special-fishing/fish-config.js" */
+/* twine-user-script #264: "game/special-fishing/fish-config.js" */
 function initFishingFishConfig() {
 	setup.fishing = { lootTables: {} };
 	setup.fishing.lootTables.fish = {
@@ -212111,7 +212214,7 @@ function initFishingFishConfig() {
 	};
 }
 window.initFishingFishConfig = initFishingFishConfig;
-/* twine-user-script #264: "game/special-fishing/fishing-minigame.js" */
+/* twine-user-script #265: "game/special-fishing/fishing-minigame.js" */
 /*
  * The default state machine can be found in fishingMinigameBehaviorDefaults, and is by itself a working behavior, albeit with the most simple possible combat behavior.
  *
@@ -213097,7 +213200,7 @@ function fishingMinigameBlockCount() {
 	return Math.clamp(Math.floor(window.innerWidth / 64) - 2, 1, 10);
 }
 window.fishingMinigameBlockCount = fishingMinigameBlockCount;
-/* twine-user-script #265: "game/special-fishing/fishing.js" */
+/* twine-user-script #266: "game/special-fishing/fishing.js" */
 /* global wardrobeContainsItem */
 /* global generateClothingItem */
 /**
@@ -213861,7 +213964,7 @@ function fishingLocationDisplayName(bus) {
 	}
 }
 window.fishingLocationDisplayName = fishingLocationDisplayName;
-/* twine-user-script #266: "game/special-masturbation/actions.js" */
+/* twine-user-script #267: "game/special-masturbation/actions.js" */
 /*
 	Old version can be found at https://gitgud.io/Vrelnir/degrees-of-lewdity/-/blob/master/game/special-masturbation/actions.twee?ref_type=0c2b0126
 */
@@ -215135,7 +215238,7 @@ Macro.add("masturbationactions", {
 		this.output.append(fragment);
 	},
 });
-/* twine-user-script #267: "game/special-masturbation/audience.js" */
+/* twine-user-script #268: "game/special-masturbation/audience.js" */
 // eslint-disable-next-line no-unused-vars
 function masturbationAudience() {
 	const br = () => document.createElement("br");
@@ -215684,7 +215787,7 @@ function masturbationAudienceLineText(npc, lineType = "") {
 			}
 	}
 }
-/* twine-user-script #268: "game/special-masturbation/effects.js" */
+/* twine-user-script #269: "game/special-masturbation/effects.js" */
 /*
 	Old version can be found at https://gitgud.io/Vrelnir/degrees-of-lewdity/-/blob/master/game/special-masturbation/effects.twee?ref_type=7f47147b
 */
@@ -219595,7 +219698,7 @@ Macro.add("masturbationeffects", {
 		this.output.append(fragment);
 	},
 });
-/* twine-user-script #269: "game/special-masturbation/macros-masturbation.js" */
+/* twine-user-script #270: "game/special-masturbation/macros-masturbation.js" */
 function getToyName(index, capitalise = false) {
 	const toy = T.playerToys[index];
 	if (toy == null) {
@@ -219738,7 +219841,7 @@ DefineMacro("masturbationAudienceIncrement", masturbationAudienceIncrement);
 function masturbationAudienceSkip(type) {
 	if (masturbationAudienceCalc()) masturbationAudienceIncrement(type);
 }
-/* twine-user-script #270: "game/special-masturbation/slime-control.js" */
+/* twine-user-script #271: "game/special-masturbation/slime-control.js" */
 /*
 	Old version can be found at https://gitgud.io/Vrelnir/degrees-of-lewdity/-/blob/master/game/special-masturbation/slimeControl.twee?ref_type=a2cb7190
 */
@@ -229731,8 +229834,8 @@ as what&#39;s needed by the imagepack? */
 &lt;&lt;widget &quot;modNewNamedNPCs&quot;&gt;&gt;
 	&lt;&lt;if $dolpNpcListVersion is undefined&gt;&gt;
 		&lt;&lt;set _newNNPCs to {
-			&quot;riley&quot;: {nam : &quot;Riley&quot;, title: &quot;MMA coach&quot;, insecurity: &quot;skill&quot;, adult: 1},
-			&quot;poppy&quot;: {nam : &quot;Poppy&quot;, title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, adult: 1}
+			&quot;riley&quot;: {nam : &quot;Riley&quot;, title: &quot;MMA coach&quot;, insecurity: &quot;skill&quot;, plus20: 1},
+			&quot;poppy&quot;: {nam : &quot;Poppy&quot;, title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, plus20: 1}
 		}&gt;&gt;
 		&lt;&lt;for _npc range Object.keys(_newNNPCs)&gt;&gt;
 			&lt;&lt;if !$NPCNameList.includes(_newNNPCs[_npc].nam)&gt;&gt;
@@ -230385,7 +230488,8 @@ as what&#39;s needed by the imagepack? */
 		&lt;/div&gt;
 		&lt;br&gt;&lt;br&gt;
 	&lt;&lt;/if&gt;&gt;
-&lt;&lt;/if&gt;&gt;</tw-passagedata><tw-passagedata pid="52" name="PassageHeader" tags="" position="225,725" size="100,100">&lt;&lt;if !$cheatReload&gt;&gt;
+&lt;&lt;/if&gt;&gt;</tw-passagedata><tw-passagedata pid="52" name="PassageHeader" tags="" position="225,725" size="100,100">&lt;&lt;run window.plusMigrateNpcAgeTagsAll &amp;&amp; window.plusMigrateNpcAgeTagsAll()&gt;&gt; /* DoL+: rename legacy NPC teen/adult flags to plus18/plus20 */
+&lt;&lt;if !$cheatReload&gt;&gt;
 	&lt;&lt;set $passagePrev to $passage ? $passage : &quot;none&quot;&gt;&gt;
 &lt;&lt;/if&gt;&gt;
 &lt;&lt;set $passage to $passageOverride ? $passageOverride : passage()&gt;&gt;
@@ -232340,44 +232444,44 @@ as what&#39;s needed by the imagepack? */
 	&lt;&lt;init_locations&gt;&gt;
 	&lt;&lt;init_tips&gt;&gt;
 
-	&lt;&lt;set setup.baseNNPC = {penis : 0, vagina: 0, gender: &quot;none&quot;, description: 0, title: 0, insecurity: 0, pronoun: &quot;none&quot;, penissize: 0, penisdesc: &quot;none&quot;, bottomsize: 0, ballssize: 0, breastsize: 0, breastdesc: 0, breastsdesc: 0, teen: 0, adult: 0, init: 0, intro: 0, type: &quot;human&quot;, trust: 0, love: 0, dom: 0, lust: 0, rage: 0, state: &quot;&quot;, trauma: 0, eyeColour: 0, hairColour: 0, chastity: {penis: &quot;&quot;, vagina: &quot;&quot;, anus: &quot;&quot;}, maxOrgasms: 1}&gt;&gt;
+	&lt;&lt;set setup.baseNNPC = {penis : 0, vagina: 0, gender: &quot;none&quot;, description: 0, title: 0, insecurity: 0, pronoun: &quot;none&quot;, penissize: 0, penisdesc: &quot;none&quot;, bottomsize: 0, ballssize: 0, breastsize: 0, breastdesc: 0, breastsdesc: 0, plus18: 0, plus20: 0, init: 0, intro: 0, type: &quot;human&quot;, trust: 0, love: 0, dom: 0, lust: 0, rage: 0, state: &quot;&quot;, trauma: 0, eyeColour: 0, hairColour: 0, chastity: {penis: &quot;&quot;, vagina: &quot;&quot;, anus: &quot;&quot;}, maxOrgasms: 1}&gt;&gt;
 
 	/* Order in the array matters, because it&#39;s each NPC&#39;s index in $NPCName. Add new NPCs at the end. */
 	&lt;&lt;set setup.namedNpcDefaults = [
-		{ nam: &quot;Avery&quot;, title: &quot;businessperson&quot;, insecurity: &quot;weak&quot;, adult: 1 },
-		{ nam: &quot;Bailey&quot;, title: &quot;caretaker&quot;, insecurity: &quot;weak&quot;, adult: 1 },
-		{ nam: &quot;Briar&quot;, title: &quot;brothel owner&quot;, insecurity: &quot;looks&quot;, adult: 1 },
-		{ nam: &quot;Charlie&quot;, title: &quot;dance coach&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Darryl&quot;, title: &quot;club owner&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Doren&quot;, title: &quot;English teacher&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Eden&quot;, title: &quot;hunter&quot;, insecurity: &quot;looks&quot;, adult: 1 },
-		{ nam: &quot;Gwylan&quot;, title: &quot;shopkeeper&quot;, insecurity: &quot;weak&quot;, teen: 1 },
-		{ nam: &quot;Harper&quot;, title: &quot;doctor&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Jordan&quot;, title: &quot;pious&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Kylar&quot;, title: &quot;loner&quot;, insecurity: &quot;weak&quot;, teen: 1 },
-		{ nam: &quot;Landry&quot;, title: &quot;criminal&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Leighton&quot;, title: &quot;headteacher&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Mason&quot;, title: &quot;swimming teacher&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Morgan&quot;, title: &quot;sewer dweller&quot;, insecurity: &quot;weak&quot;, adult: 1 },
-		{ nam: &quot;River&quot;, title: &quot;maths teacher&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Robin&quot;, title: &quot;orphan&quot;, insecurity: &quot;ethics&quot;, teen: 1 },
-		{ nam: &quot;Sam&quot;, title: &quot;cafe owner&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Sirris&quot;, title: &quot;science teacher&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Whitney&quot;, title: &quot;bully&quot;, insecurity: &quot;looks&quot;, teen: 1 },
-		{ nam: &quot;Winter&quot;, title: &quot;history teacher&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Black Wolf&quot;, title: &quot;alpha&quot;, insecurity: &quot;weak&quot;, adult: 1, type: &quot;wolf&quot;, claws: &quot;claws&quot; },
-		{ nam: &quot;Niki&quot;, title: &quot;photographer&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Quinn&quot;, title: &quot;mayor&quot;, insecurity: &quot;looks&quot;, adult: 1 },
-		{ nam: &quot;Remy&quot;, title: &quot;farmer&quot;, insecurity: &quot;looks&quot;, adult: 1 },
-		{ nam: &quot;Alex&quot;, title: &quot;farmhand&quot;, insecurity: &quot;weak&quot;, teen: 1 },
-		{ nam: &quot;Great Hawk&quot;, title: &quot;terror&quot;, insecurity: &quot;looks&quot;, adult: 1, type: &quot;hawk&quot;, claws: &quot;talons&quot; },
-		{ nam: &quot;Wren&quot;, title: &quot;smuggler&quot;, insecurity: &quot;ethics&quot;, adult: 1 },
-		{ nam: &quot;Sydney&quot;, title: &quot;faithful&quot;, insecurity: &quot;skill&quot;, teen: 1 },
-		{ nam: &quot;Ivory Wraith&quot;, title: &quot;reflection&quot;, insecurity: &quot;looks&quot;, adult: 1 },
-		{ nam: &quot;Zephyr&quot;, title: &quot;pirate&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Night Monster&quot;, title: &quot;horror&quot;, insecurity: &quot;weak&quot;, adult: 1, type: &quot;creature&quot;, claws: &quot;claws&quot; },
-		{ nam: &quot;Riley&quot;, title: &quot;MMA coach&quot;, insecurity: &quot;skill&quot;, adult: 1 },
-		{ nam: &quot;Poppy&quot;, title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, adult: 1 }
+		{ nam: &quot;Avery&quot;, title: &quot;businessperson&quot;, insecurity: &quot;weak&quot;, plus20: 1 },
+		{ nam: &quot;Bailey&quot;, title: &quot;caretaker&quot;, insecurity: &quot;weak&quot;, plus20: 1 },
+		{ nam: &quot;Briar&quot;, title: &quot;brothel owner&quot;, insecurity: &quot;looks&quot;, plus20: 1 },
+		{ nam: &quot;Charlie&quot;, title: &quot;dance coach&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Darryl&quot;, title: &quot;club owner&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Doren&quot;, title: &quot;English teacher&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Eden&quot;, title: &quot;hunter&quot;, insecurity: &quot;looks&quot;, plus20: 1 },
+		{ nam: &quot;Gwylan&quot;, title: &quot;shopkeeper&quot;, insecurity: &quot;weak&quot;, plus18: 1 },
+		{ nam: &quot;Harper&quot;, title: &quot;doctor&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Jordan&quot;, title: &quot;pious&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Kylar&quot;, title: &quot;loner&quot;, insecurity: &quot;weak&quot;, plus18: 1 },
+		{ nam: &quot;Landry&quot;, title: &quot;criminal&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Leighton&quot;, title: &quot;headteacher&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Mason&quot;, title: &quot;swimming teacher&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Morgan&quot;, title: &quot;sewer dweller&quot;, insecurity: &quot;weak&quot;, plus20: 1 },
+		{ nam: &quot;River&quot;, title: &quot;maths teacher&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Robin&quot;, title: &quot;orphan&quot;, insecurity: &quot;ethics&quot;, plus18: 1 },
+		{ nam: &quot;Sam&quot;, title: &quot;cafe owner&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Sirris&quot;, title: &quot;science teacher&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Whitney&quot;, title: &quot;bully&quot;, insecurity: &quot;looks&quot;, plus18: 1 },
+		{ nam: &quot;Winter&quot;, title: &quot;history teacher&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Black Wolf&quot;, title: &quot;alpha&quot;, insecurity: &quot;weak&quot;, plus20: 1, type: &quot;wolf&quot;, claws: &quot;claws&quot; },
+		{ nam: &quot;Niki&quot;, title: &quot;photographer&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Quinn&quot;, title: &quot;mayor&quot;, insecurity: &quot;looks&quot;, plus20: 1 },
+		{ nam: &quot;Remy&quot;, title: &quot;farmer&quot;, insecurity: &quot;looks&quot;, plus20: 1 },
+		{ nam: &quot;Alex&quot;, title: &quot;farmhand&quot;, insecurity: &quot;weak&quot;, plus18: 1 },
+		{ nam: &quot;Great Hawk&quot;, title: &quot;terror&quot;, insecurity: &quot;looks&quot;, plus20: 1, type: &quot;hawk&quot;, claws: &quot;talons&quot; },
+		{ nam: &quot;Wren&quot;, title: &quot;smuggler&quot;, insecurity: &quot;ethics&quot;, plus20: 1 },
+		{ nam: &quot;Sydney&quot;, title: &quot;faithful&quot;, insecurity: &quot;skill&quot;, plus18: 1 },
+		{ nam: &quot;Ivory Wraith&quot;, title: &quot;reflection&quot;, insecurity: &quot;looks&quot;, plus20: 1 },
+		{ nam: &quot;Zephyr&quot;, title: &quot;pirate&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Night Monster&quot;, title: &quot;horror&quot;, insecurity: &quot;weak&quot;, plus20: 1, type: &quot;creature&quot;, claws: &quot;claws&quot; },
+		{ nam: &quot;Riley&quot;, title: &quot;MMA coach&quot;, insecurity: &quot;skill&quot;, plus20: 1 },
+		{ nam: &quot;Poppy&quot;, title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, plus20: 1 }
 	]&gt;&gt;
 	&lt;&lt;set setup.NPCNameList = setup.namedNpcDefaults.map(npc =&gt; npc.nam)&gt;&gt;
 
@@ -247865,7 +247969,7 @@ Heavy work only runs when a slot is missing, mismatched, or carries vestige fiel
         /* ---- Per-LI configs (extend here for new LIs) ---- */
         var CONFIGS = {
             &quot;Poppy&quot;: {
-                metadata: { title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, adult: 1, teen: 0, type: &quot;human&quot;, patience: 100, anger: 0 },
+                metadata: { title: &quot;tolerant&quot;, insecurity: &quot;skill&quot;, plus20: 1, plus18: 0, type: &quot;human&quot;, patience: 100, anger: 0 },
                 vestigeBadValues: {
                     title:           [&quot;horror&quot;, &quot;The Horror&quot;, &quot;MMA Coach&quot;],
                     insecurity:      [&quot;weak&quot;],
@@ -247944,7 +248048,7 @@ Heavy work only runs when a slot is missing, mismatched, or carries vestige fiel
             var d = {
                 nam: name, init: 0, intro: 0, aware: 0, name_known: 0,
                 description: name, fullDescription: name, pronoun: &quot;f&quot;,
-                title: &quot;&quot;, insecurity: &quot;weak&quot;, adult: 1, teen: 0, type: &quot;human&quot;,
+                title: &quot;&quot;, insecurity: &quot;weak&quot;, plus20: 1, plus18: 0, type: &quot;human&quot;,
                 love: 0, lust: 0, dom: 0, trauma: 0, rage: 0,
                 trust: 0, purity: 0, corruption: 0,
                 virginity: { vaginal: true, penile: true, anal: true, oral: true, handholding: true },
@@ -278541,7 +278645,7 @@ It will cost you
 		&lt;&lt;/if&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 
-	&lt;&lt;set $NPCList[_n].adult to 1&gt;&gt;
+	&lt;&lt;set $NPCList[_n].plus20 to 1&gt;&gt;
 	&lt;&lt;set $NPCList[_n].lefthand to &quot;none&quot;&gt;&gt;
 	&lt;&lt;set $NPCList[_n].righthand to &quot;none&quot;&gt;&gt;
 	&lt;&lt;set $NPCList[_n].mouth to 0&gt;&gt;
@@ -308231,7 +308335,7 @@ It will cost you
 	&lt;&lt;if $worn.genitals.type.includesAll(&quot;chastity&quot;, &quot;hidden&quot;) or $NPCList[0].state is &quot;stalk&quot; or $NPCList[0].state is &quot;pursuit&quot; or $NPCList[0].state is &quot;chased&quot; or $gloryhole&gt;&gt;
 	&lt;&lt;elseif $crossdressing gte 1 and $worn.over_lower.vagina_exposed gte 1 and $worn.under_lower.vagina_exposed gte 1 and $worn.lower.vagina_exposed gte 1 and $settings.nudeGenderPerception !== 0&gt;&gt;
 		&lt;&lt;exposedcheck true&gt;&gt;
-		&lt;&lt;if $NPCList[0].teen is 1 and $location is &quot;school&quot; and !($npc.length is 1 and ([&quot;Kylar&quot;,&quot;Sydney&quot;].includes($npc[0])))&gt;&gt;
+		&lt;&lt;if $NPCList[0].plus18 is 1 and $location is &quot;school&quot; and !($npc.length is 1 and ([&quot;Kylar&quot;,&quot;Sydney&quot;].includes($npc[0])))&gt;&gt;
 			&lt;&lt;schoolrep_naked&gt;&gt;
 		&lt;&lt;/if&gt;&gt;
 		&lt;&lt;if $genitalReactionDisable&gt;&gt;
@@ -318583,11 +318687,11 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 	&lt;!-- TODO: remove either .teen or .adult; all adults are not teens, and all teens are not adults. --&gt;
 	&lt;!-- Having two separate variables means having twice as much code to accomplish the same thing, and STILL possibly introducing bugs if you do it wrong. --&gt;
 	&lt;&lt;if _status is &quot;t&quot; or (_status is &quot;r&quot; and random(0,1))&gt;&gt;
-		&lt;&lt;set $NPCList[_n].teen to 1&gt;&gt;
-		&lt;&lt;set $NPCList[_n].adult to 0&gt;&gt;
+		&lt;&lt;set $NPCList[_n].plus18 to 1&gt;&gt;
+		&lt;&lt;set $NPCList[_n].plus20 to 0&gt;&gt;
 	&lt;&lt;else&gt;&gt;
-		&lt;&lt;set $NPCList[_n].adult to 1&gt;&gt;
-		&lt;&lt;set $NPCList[_n].teen to 0&gt;&gt;
+		&lt;&lt;set $NPCList[_n].plus20 to 1&gt;&gt;
+		&lt;&lt;set $NPCList[_n].plus18 to 0&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 
 	&lt;&lt;set $NPCList[_n].pregnancyAvoidance to random(0,100)&gt;&gt;
@@ -318651,9 +318755,9 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 	&lt;&lt;if $NPCList[_slot].role isnot &quot;normal&quot;&gt;&gt;
 		&lt;&lt;set $NPCList[_slot].fullDescription += $NPCList[_slot].role&gt;&gt;
 	&lt;&lt;elseif $NPCList[_slot].pronoun is &quot;m&quot;&gt;&gt;
-		&lt;&lt;set $NPCList[_slot].fullDescription += ($NPCList[_slot].teen is 1 ? &quot;boy&quot; : &quot;man&quot;)&gt;&gt;
+		&lt;&lt;set $NPCList[_slot].fullDescription += ($NPCList[_slot].plus18 is 1 ? &quot;boy&quot; : &quot;man&quot;)&gt;&gt;
 	&lt;&lt;elseif $NPCList[_slot].pronoun is &quot;f&quot;&gt;&gt;
-		&lt;&lt;set $NPCList[_slot].fullDescription += ($NPCList[_slot].teen is 1 ? &quot;girl&quot; : &quot;woman&quot;)&gt;&gt;
+		&lt;&lt;set $NPCList[_slot].fullDescription += ($NPCList[_slot].plus18 is 1 ? &quot;girl&quot; : &quot;woman&quot;)&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 &lt;&lt;/widget&gt;&gt;
 
@@ -319250,7 +319354,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 
 	/* Sex toy init rework */
 	/* Sex toys become more popular over time after the adult shop opens */
-	&lt;&lt;if !_strapIgnore and $enemytype isnot &quot;beast&quot; and $NPCList[_n].type isnot &quot;plant&quot; and $NPCList[_n].fullDescription isnot &quot;Ivory Wraith&quot; and !$abomination and $role isnot &quot;islander&quot; and ($NPCList[_n].teen isnot 1 or random(1,20) is 1) and ($position isnot &quot;wall&quot; or $walltype isnot &quot;front&quot;)&gt;&gt;
+	&lt;&lt;if !_strapIgnore and $enemytype isnot &quot;beast&quot; and $NPCList[_n].type isnot &quot;plant&quot; and $NPCList[_n].fullDescription isnot &quot;Ivory Wraith&quot; and !$abomination and $role isnot &quot;islander&quot; and ($NPCList[_n].plus18 isnot 1 or random(1,20) is 1) and ($position isnot &quot;wall&quot; or $walltype isnot &quot;front&quot;)&gt;&gt;
 		&lt;&lt;if $adultshopdegree gte random(1, 100) or random(1, 100) lte 5&gt;&gt;
 			&lt;&lt;if $settings.toyWhipEnabled and $settings.toyDildoEnabled and $player.gender_appearance isnot &quot;f&quot;&gt;&gt;
 				&lt;&lt;set _sexToy to randomSexToy()&gt;&gt;
@@ -319298,7 +319402,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 		&lt;&lt;set $NPCList[_n].insecurity to &quot;looks&quot;&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 
-	&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+	&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 		&lt;&lt;if $NPCList[_n].pronoun is &quot;f&quot;&gt;&gt; &lt;!-- female appearing student --&gt;
 			&lt;&lt;set $_hpMax to [125,175,150,150,150,175,150,200,200,200,125,200,250,125,250,200,250,250,200,300,400,600,900]&gt;&gt;
 			&lt;&lt;set $_desc to [&quot;slight&quot;,&quot;lithe&quot;,&quot;lean&quot;,&quot;thin&quot;,&quot;slender&quot;,&quot;lissome&quot;,&quot;slim&quot;,&quot;taut&quot;,&quot;graceful&quot;,&quot;trim&quot;,&quot;mousy&quot;,&quot;cute&quot;,&quot;fit&quot;,&quot;petite&quot;,&quot;toned&quot;,&quot;shapely&quot;,&quot;robust&quot;,&quot;plump&quot;,&quot;wide-eyed&quot;,&quot;vulgar&quot;,&quot;chubby&quot;,&quot;heavyset&quot;,&quot;lesser demon&quot;]&gt;&gt;
@@ -319334,7 +319438,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 	&lt;!-- Brutes and demons always have the largest penis size. --&gt;
 	&lt;!-- $_penisMin is &quot;smallest possible penis size&quot;, $_penisMax is &quot;largest possible penis size&quot; --&gt;
 	&lt;&lt;if $NPCList[_n].penis isnot &quot;none&quot;&gt;&gt;
-		&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+		&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 			&lt;&lt;if $npcPenisGenType is &quot;vanilla&quot;&gt;&gt;
 				&lt;&lt;set $_penisMin to [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,8,8,8]&gt;&gt;
 			&lt;&lt;else&gt;&gt;
@@ -319470,9 +319574,9 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 
 	&lt;&lt;set $NPCList[_n].fullDescription to $NPCList[_n].description + &quot; &quot;&gt;&gt;
 	&lt;&lt;if $NPCList[_n].pronoun is &quot;m&quot;&gt;&gt;
-		&lt;&lt;set $NPCList[_n].fullDescription += ($NPCList[_n].teen is 1 ? &quot;boy&quot; : &quot;man&quot;)&gt;&gt;
+		&lt;&lt;set $NPCList[_n].fullDescription += ($NPCList[_n].plus18 is 1 ? &quot;boy&quot; : &quot;man&quot;)&gt;&gt;
 	&lt;&lt;elseif $NPCList[_n].pronoun is &quot;f&quot;&gt;&gt;
-		&lt;&lt;set $NPCList[_n].fullDescription += ($NPCList[_n].teen is 1 ? &quot;girl&quot; : &quot;woman&quot;)&gt;&gt;
+		&lt;&lt;set $NPCList[_n].fullDescription += ($NPCList[_n].plus18 is 1 ? &quot;girl&quot; : &quot;woman&quot;)&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 
 	&lt;&lt;set $NPCList[_n].role to &quot;normal&quot;&gt;&gt;
@@ -319512,7 +319616,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 		&lt;&lt;set $NPCList[_n].breastsdesc to &quot;nipples&quot;&gt;&gt;
 		&lt;&lt;set $NPCList[_n].breastdesc to &quot;nipple&quot;&gt;&gt;
 	&lt;&lt;else&gt;&gt;
-		&lt;&lt;if $NPCList[_n].adult is 1&gt;&gt; &lt;!-- set adult breast size --&gt;
+		&lt;&lt;if $NPCList[_n].plus20 is 1&gt;&gt; &lt;!-- set adult breast size --&gt;
 			&lt;&lt;set $NPCList[_n].breastsize to _rngbr&gt;&gt;
 			&lt;&lt;switch _rngbr&gt;&gt;
 			&lt;&lt;case 0&gt;&gt;
@@ -319536,7 +319640,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 	&lt;&lt;/if&gt;&gt;
 
 	&lt;&lt;if $NPCList[_n].penis isnot &quot;none&quot;&gt;&gt;
-		&lt;&lt;if $NPCList[_n].adult is 1 or _npcPlant is 1&gt;&gt; &lt;!-- set adult/plantperson pp size --&gt;
+		&lt;&lt;if $NPCList[_n].plus20 is 1 or _npcPlant is 1&gt;&gt; &lt;!-- set adult/plantperson pp size --&gt;
 			&lt;&lt;switch _rngpp&gt;&gt;
 			&lt;&lt;case 0&gt;&gt;
 				&lt;&lt;set $NPCList[_n].penisdesc to &quot;tiny penis&quot;&gt;&gt;
@@ -319568,7 +319672,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 
 	&lt;&lt;rng&gt;&gt;
 	&lt;&lt;if $NPCList[_n].pronoun is &quot;f&quot;&gt;&gt;
-		&lt;&lt;if $rng lte ($NPCList[_n].adult is 1 ? 40 : 20)&gt;&gt;
+		&lt;&lt;if $rng lte ($NPCList[_n].plus20 is 1 ? 40 : 20)&gt;&gt;
 			&lt;&lt;set $NPCList[_n].lactation to 1&gt;&gt;
 		&lt;&lt;else&gt;&gt;
 			&lt;&lt;set $NPCList[_n].lactation to 0&gt;&gt;
@@ -319869,7 +319973,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 		&lt;&lt;else&gt;&gt;
 			&lt;!-- Determine possible NPC clothes types --&gt;
 			&lt;&lt;set _npcClothingOptions to [&quot;default&quot;]&gt;&gt;
-			&lt;&lt;set $_schoolType to ($_npc.teen is 1 ? &quot;school&quot; : &quot;teacher&quot;)&gt;&gt;
+			&lt;&lt;set $_schoolType to ($_npc.plus18 is 1 ? &quot;school&quot; : &quot;teacher&quot;)&gt;&gt;
 			&lt;&lt;switch $location&gt;&gt;
 				&lt;&lt;case &quot;brothel&quot; &quot;hospital&quot; &quot;temple&quot; &quot;spa&quot;&gt;&gt;
 					&lt;&lt;set _npcClothingOptions.push($location, $location, &quot;town&quot;, &quot;town&quot;, &quot;formal&quot;)&gt;&gt;
@@ -319880,7 +319984,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 				&lt;&lt;case &quot;beach&quot;&gt;&gt;
 					&lt;&lt;if Time.season isnot &quot;winter&quot;&gt;&gt;
 						&lt;&lt;set _npcClothingOptions.push(&quot;town&quot;, &quot;beach&quot;, &quot;beach&quot;, &quot;beach&quot;, &quot;beach&quot;, &quot;warm&quot;, &quot;warm&quot;)&gt;&gt;
-						&lt;&lt;if $_npc.teen is 1&gt;&gt;
+						&lt;&lt;if $_npc.plus18 is 1&gt;&gt;
 							&lt;&lt;set _npcClothingOptions.push(&quot;schoolSwim&quot;, &quot;schoolSwim&quot;)&gt;&gt;
 						&lt;&lt;/if&gt;&gt;
 					&lt;&lt;else&gt;&gt;
@@ -319968,7 +320072,7 @@ Hands are &#39;inverted&#39;: NPC holds PC&#39;s left hand with their right one,
 		&quot;kiss&quot;: false
 	}&gt;&gt;
 
-	&lt;&lt;set $_virginChance to ($_npc.adult is 1 ? $settings.npcVirginChanceAdult : $settings.npcVirginChanceStudent)&gt;&gt;
+	&lt;&lt;set $_virginChance to ($_npc.plus20 is 1 ? $settings.npcVirginChanceAdult : $settings.npcVirginChanceStudent)&gt;&gt;
 	&lt;&lt;if _npcPlant and $_virginChance lt 100&gt;&gt;
 		&lt;&lt;set $_virginChance /= 20&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
@@ -335885,7 +335989,7 @@ $whitneycollar - if whitney ever put a collar on you
 						&lt;&lt;else&gt;&gt;
 							&quot;Still eager to learn?&quot;
 						&lt;&lt;/if&gt;&gt;
-					&lt;&lt;elseif $NPCList[_n].teen is 1&gt;&gt;
+					&lt;&lt;elseif $NPCList[_n].plus18 is 1&gt;&gt;
 						&lt;&lt;switch random(1,4)&gt;&gt;
 							&lt;&lt;case 1&gt;&gt; &quot;The school uniform looks good on you.&quot;
 							&lt;&lt;case 2&gt;&gt; &quot;I hate how they make us wear these.&quot;
@@ -336001,7 +336105,7 @@ $whitneycollar - if whitney ever put a collar on you
 						&lt;&lt;/switch&gt;&gt;
 					&lt;&lt;else&gt;&gt;
 						&lt;&lt;switch random(1,2)&gt;&gt;
-							&lt;&lt;case 1&gt;&gt; &lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;&quot;The uniform shorts fit you.&quot;&lt;&lt;else&gt;&gt;&quot;Always wanted to fuck a school boy.&quot;&lt;&lt;/if&gt;&gt;
+							&lt;&lt;case 1&gt;&gt; &lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;&quot;The uniform shorts fit you.&quot;&lt;&lt;else&gt;&gt;&quot;Always wanted to fuck a school boy.&quot;&lt;&lt;/if&gt;&gt;
 							&lt;&lt;case 2&gt;&gt; &quot;Nice and tight.&quot;
 						&lt;&lt;/switch&gt;&gt;
 					&lt;&lt;/if&gt;&gt;
@@ -336012,13 +336116,13 @@ $whitneycollar - if whitney ever put a collar on you
 					&lt;&lt;/switch&gt;&gt;
 				&lt;&lt;case &quot;school skirt&quot;&gt;&gt;
 					&lt;&lt;if $player.gender_appearance is &quot;m&quot;&gt;&gt;
-						&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+						&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 							&quot;Do you get off on people thinking you&#39;re a girl?&quot;
 						&lt;&lt;else&gt;&gt;
 							&quot;Do your classmates know you&#39;re a boy?&quot;
 						&lt;&lt;/if&gt;&gt;
 					&lt;&lt;else&gt;&gt;
-						&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+						&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 							&quot;The uniform skirt suits you.&quot;
 						&lt;&lt;else&gt;&gt;
 							&quot;Always wanted to fuck a school girl.&quot;
@@ -336061,7 +336165,7 @@ $whitneycollar - if whitney ever put a collar on you
 					&lt;&lt;if $player.gender_appearance is &quot;f&quot;&gt;&gt;
 						&quot;You&#39;re such a tomboy.&quot;
 					&lt;&lt;else&gt;&gt;
-						&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+						&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 							&quot;You should wear something more revealing.&quot;
 						&lt;&lt;else&gt;&gt;
 							&quot;Always wanted to fuck a school boy.&quot;
@@ -336109,7 +336213,7 @@ $whitneycollar - if whitney ever put a collar on you
 					&lt;&lt;if $enemyanger gte 20&gt;&gt;
 						&quot;I&#39;ll leave you a wet mess.&quot;
 					&lt;&lt;elseif $rng gte 51&gt;&gt;
-						&lt;&lt;if $NPCList[_n].teen is 1&gt;&gt;
+						&lt;&lt;if $NPCList[_n].plus18 is 1&gt;&gt;
 							&quot;Always wanted to fuck the girls in my class in their swimsuits.&quot;
 						&lt;&lt;else&gt;&gt;
 							&quot;Always wanted to fuck a student in one of these swimsuits.&quot;
@@ -354762,7 +354866,7 @@ PenActiv: &lt;span class=&quot;gold&quot;&gt;$NPCList[_x].penis&lt;/span&gt; Vag
 	&lt;br&gt;
 	Breast Size: &lt;span class=&quot;gold&quot;&gt;_nnpc.breastsize&lt;/span&gt;, Desc: &lt;span class=&quot;gold&quot;&gt;_nnpc.breastsdesc&lt;/span&gt;
 	&lt;br&gt;
-	TYPE: &lt;span class=&quot;blue&quot;&gt;&lt;&lt;if _nnpc.adult&gt;&gt;Adult&lt;&lt;elseif _nnpc.teen&gt;&gt;Teen&lt;&lt;else&gt;&gt;???&lt;&lt;/if&gt;&gt;&lt;/span&gt;
+	TYPE: &lt;span class=&quot;blue&quot;&gt;&lt;&lt;if _nnpc.plus20&gt;&gt;20+&lt;&lt;elseif _nnpc.plus18&gt;&gt;18+&lt;&lt;else&gt;&gt;???&lt;&lt;/if&gt;&gt;&lt;/span&gt;
 	| INSECURITY: &lt;span class=&quot;red&quot;&gt;_nnpc.insecurity&lt;/span&gt;
 	&lt;br&gt;
 	TRUST:	&lt;span class=&quot;gold&quot;&gt;_nnpc.trust&lt;/span&gt;
@@ -355627,8 +355731,8 @@ A terminal is attached to the tube. You look at the prompts.
 &lt;label&gt;Use Settings &lt;&lt;radiobutton &quot;_npcGender&quot; &quot;&quot; checked&gt;&gt;&lt;/label&gt;
 &lt;br&gt;
 
-&lt;label&gt;Teen &lt;&lt;radiobutton &quot;_npcType&quot; &quot;t&quot;&gt;&gt;&lt;/label&gt; |
-&lt;label&gt;Adult &lt;&lt;radiobutton &quot;_npcType&quot; &quot;a&quot;&gt;&gt;&lt;/label&gt; |
+&lt;label&gt;18+ &lt;&lt;radiobutton &quot;_npcType&quot; &quot;t&quot;&gt;&gt;&lt;/label&gt; |
+&lt;label&gt;20+ &lt;&lt;radiobutton &quot;_npcType&quot; &quot;a&quot;&gt;&gt;&lt;/label&gt; |
 &lt;label&gt;Random &lt;&lt;radiobutton &quot;_npcType&quot; &quot;r&quot; checked&gt;&gt;&lt;/label&gt;
 &lt;br&gt;&lt;br&gt;
 
@@ -376500,8 +376604,8 @@ Zohar
 	&lt;&lt;set $NPCList[_npcno].insecurity to C.npc[_nam].insecurity&gt;&gt;
 	&lt;&lt;set $NPCList[_npcno].description to C.npc[_nam].title&gt;&gt;
 
-	&lt;&lt;set $NPCList[_npcno].adult to C.npc[_nam].adult&gt;&gt;
-	&lt;&lt;set $NPCList[_npcno].teen to C.npc[_nam].teen&gt;&gt;
+	&lt;&lt;set $NPCList[_npcno].plus20 to C.npc[_nam].plus20&gt;&gt;
+	&lt;&lt;set $NPCList[_npcno].plus18 to C.npc[_nam].plus18&gt;&gt;
 
 	&lt;&lt;set $NPCList[_npcno].location to {
 		head: 0,
@@ -413098,19 +413202,19 @@ You obey the slime&#39;s demand.
 			&lt;&lt;/if&gt;&gt;
 		&lt;&lt;/for&gt;&gt;
 		&lt;&lt;if $_group_man and $_group_woman&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;girls and boys&quot; : &quot;men and women&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;girls and boys&quot; : &quot;men and women&quot;)&gt;&gt;
 		&lt;&lt;elseif $_group_man and !$_group_woman&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;boys&quot; : &quot;men&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;boys&quot; : &quot;men&quot;)&gt;&gt;
 		&lt;&lt;elseif !$_group_man and $_group_woman&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;girls&quot; : &quot;women&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;girls&quot; : &quot;women&quot;)&gt;&gt;
 		&lt;&lt;/if&gt;&gt;
 	&lt;&lt;elseif $enemyno is 2 or ($combat is 1 and $enemynomax is 2)&gt;&gt;
 		&lt;&lt;if $NPCList[0].pronoun isnot $NPCList[1].pronoun&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;girl and boy&quot; : &quot;man and woman&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;girl and boy&quot; : &quot;man and woman&quot;)&gt;&gt;
 		&lt;&lt;elseif $NPCList[0].pronoun is &quot;m&quot;&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;boys&quot; : &quot;men&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;boys&quot; : &quot;men&quot;)&gt;&gt;
 		&lt;&lt;elseif $NPCList[0].pronoun is &quot;f&quot;&gt;&gt;
-			&lt;&lt;set _text_output to ($NPCList[0].teen is 1? &quot;girls&quot; : &quot;women&quot;)&gt;&gt;
+			&lt;&lt;set _text_output to ($NPCList[0].plus18 is 1? &quot;girls&quot; : &quot;women&quot;)&gt;&gt;
 		&lt;&lt;/if&gt;&gt;
 	&lt;&lt;else&gt;&gt;
 		&lt;&lt;person&gt;&gt;
@@ -413849,7 +413953,7 @@ You obey the slime&#39;s demand.
 		}&gt;&gt;
 		&lt;!-- &lt;&lt;print `&lt;span class=&quot;red&quot;&gt;[ERROR: undefined NPC in personSelect `+ _n +`]&lt;/span&gt;`&gt;&gt; --&gt;
 	&lt;&lt;else&gt;&gt;
-		&lt;&lt;set $npcadult to $NPCList[_n].adult&gt;&gt;
+		&lt;&lt;set $npcadult to $NPCList[_n].plus20&gt;&gt;
 		&lt;&lt;set $pronoun to $NPCList[_n].pronoun&gt;&gt;
 		&lt;&lt;if $npcrow.includes(_n)&gt;&gt;
 			&lt;&lt;set _namedIdx to $npcnum[$npcrow.indexOf(_n)]&gt;&gt;
@@ -885411,7 +885515,7 @@ You hear something slump to the floor. Your ears ring. The confessional fades in
 It all quickly fades to black.
 &lt;br&gt;&lt;br&gt;
 
-&lt;&lt;link [[Next|Temple Confessor Intro]]&gt;&gt;&lt;&lt;clotheson&gt;&gt;&lt;&lt;set $drainedPronoun to $pronoun&gt;&gt;&lt;&lt;set $drainedAge to $NPCList[0].adult&gt;&gt;&lt;&lt;clearNPC &quot;penitent_drain&quot;&gt;&gt;&lt;&lt;endconfession&gt;&gt;&lt;&lt;/link&gt;&gt;
+&lt;&lt;link [[Next|Temple Confessor Intro]]&gt;&gt;&lt;&lt;clotheson&gt;&gt;&lt;&lt;set $drainedPronoun to $pronoun&gt;&gt;&lt;&lt;set $drainedAge to $NPCList[0].plus20&gt;&gt;&lt;&lt;clearNPC &quot;penitent_drain&quot;&gt;&gt;&lt;&lt;endconfession&gt;&gt;&lt;&lt;/link&gt;&gt;
 &lt;br&gt;</tw-passagedata><tw-passagedata pid="12963" name="Temple Confessor Intro" tags="" position="350,162100" size="100,100">&lt;&lt;effects&gt;&gt;
 
 A door opens. Cold, cruel air rushes in. You&#39;re lifted.
