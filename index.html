@@ -17454,7 +17454,7 @@ html[data-init=loading] #dol-load-status{display:block;position:relative;top:25%
 /* Stay above the password gate (z-index 999999) so "Starting the game" is visible until SugarCube removes the loading screen. */
 html[data-init=loading] #init-screen{z-index:1000000}
 </style>
-<script id="dol-load-progress" data-dol-html-bytes="0062755771">
+<script id="dol-load-progress" data-dol-html-bytes="0062755877">
 /* Loading screen text and real download progress.
    The game is one large HTML document. While it streams in, the parser adds nodes to the DOM as bytes
    arrive, so the amount parsed so far (measured from the DOM) tracks the amount downloaded.
@@ -256455,7 +256455,7 @@ If CSSANIM is true (default false), render multiple frames for CSS animation
 		&lt;&lt;set _wornItem to $worn[_equippedSlot]&gt;&gt;
 		&lt;&lt;set _wornItemData to setup.clothes[_equippedSlot][clothesIndex(_equippedSlot,_wornItem)]&gt;&gt;
 		&lt;&lt;clothingicon _wornItem _equippedSlot&gt;&gt;
-		&lt;&lt;print _wornItemData.name_cap&gt;&gt;
+		&lt;&lt;print _wornItemData.name_cap&gt;&gt;&lt;&lt;print plusDiaperFillLabel(_wornItem)&gt;&gt;
 		&lt;&lt;if _wornItem.colour and _wornItem.colour isnot 0&gt;&gt;
 			&lt;span @class=&quot;_wornItem.colour?.replace(&#39; &#39;,&#39;-&#39;)&quot;&gt;
 				&lt;&lt;if _wornItem.pattern and ![0, &quot;plain&quot;].includes(_wornItem.pattern) and _wornItemData.pattern_options?.length gt 1&gt;&gt;
@@ -256577,6 +256577,7 @@ If CSSANIM is true (default false), render multiple frames for CSS animation
 				&lt;&lt;/if&gt;&gt;
 			&lt;&lt;/link&gt;&gt;
 		&lt;&lt;/capture&gt;&gt;
+		&lt;&lt;print plusDiaperFillLabel(_rowItem)&gt;&gt;
 		&lt;&lt;if _rowItem.gender is &quot;m&quot;&gt;&gt;
 			&lt;span class=&quot;blue&quot;&gt;♂&lt;/span&gt;
 		&lt;&lt;elseif _rowItem.gender is &quot;f&quot;&gt;&gt;
