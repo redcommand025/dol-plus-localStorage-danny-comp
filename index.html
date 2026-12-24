@@ -17454,7 +17454,7 @@ html[data-init=loading] #dol-load-status{display:block;position:relative;top:25%
 /* Stay above the password gate (z-index 999999) so "Starting the game" is visible until SugarCube removes the loading screen. */
 html[data-init=loading] #init-screen{z-index:1000000}
 </style>
-<script id="dol-load-progress" data-dol-html-bytes="0062755877">
+<script id="dol-load-progress" data-dol-html-bytes="0062757370">
 /* Loading screen text and real download progress.
    The game is one large HTML document. While it streams in, the parser adds nodes to the DOM as bytes
    arrive, so the amount parsed so far (measured from the DOM) tracks the amount downloaded.
@@ -203016,6 +203016,9 @@ Macro.add("effects", {
 /**
  * If the PC can be recognised, meaning their face isn't covered or masked and they aren't at a gloryhole.
  *
+ * @param key
+ * @param amount
+ * @param baseMax
  * @returns {boolean}
  */
 function applyDoLPFame(key, amount, baseMax = 2000) {
@@ -203342,6 +203345,9 @@ const Fame = {
 	sum: fameSum,
 };
 window.Fame = Fame;
+/* DoL+: each user script runs in its own scope, so expose fameTotal() for the Twee calls (Robin lemonade/park/balloon scenes, brothel, photo studio). */
+window.fameTotal = fameTotal;
+window.fameSum = fameSum;
 /* twine-user-script #246: "game/base-system/images.js" */
 function gainSchoolStar(variable) {
 	if (V.settings.blindStatsEnabled) return document.createDocumentFragment();
@@ -229474,7 +229480,23 @@ as what&#39;s needed by the imagepack? */
 		&lt;&lt;set $options.statNerf to 100&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
 
-	&lt;&lt;set $robinmoney to Math.round($robinmoney)&gt;&gt;
+	/* DoL+: vanilla 0.5.14 moved Robin&#39;s money to $robin.money.savings and deletes $robinmoney.
+	   Rounding the deleted variable made it NaN, which triggered &quot;Corrupted variables have been detected&quot;. */
+	/* DoL+: $enemyarousal is only created when combat starts, but &lt;&lt;seductionskilluse&gt;&gt; and similar add to it
+	   outside combat (e.g. Robin&#39;s Lemonade Flirt), turning it into NaN and triggering &quot;Corrupted variables have been detected&quot;. */
+	&lt;&lt;if $enemyarousal is undefined or ($enemyarousal !== $enemyarousal)&gt;&gt;
+		&lt;&lt;set $enemyarousal to 0&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
+
+	&lt;&lt;if $robinmoney isnot undefined&gt;&gt;
+		&lt;&lt;if $robin.money and $robin.money.savings is undefined and typeof $robinmoney is &quot;number&quot; and Number.isFinite($robinmoney)&gt;&gt;
+			&lt;&lt;set $robin.money.savings to Math.round($robinmoney)&gt;&gt;
+		&lt;&lt;/if&gt;&gt;
+		&lt;&lt;unset $robinmoney&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
+	&lt;&lt;if $robin.money and typeof $robin.money.savings is &quot;number&quot;&gt;&gt;
+		&lt;&lt;set $robin.money.savings to Math.round($robin.money.savings)&gt;&gt;
+	&lt;&lt;/if&gt;&gt;
 
 	&lt;&lt;set _remove to [&quot;Salem&quot;, &quot;Casey&quot;, &quot;Tracey&quot;, &quot;Taylor&quot;]&gt;&gt;
 
@@ -231278,6 +231300,7 @@ as what&#39;s needed by the imagepack? */
 	&lt;&lt;set $enemynomax to 0&gt;&gt;
 	&lt;&lt;set $enemyanger to 0&gt;&gt;
 	&lt;&lt;set $enemytrust to 0&gt;&gt;
+	&lt;&lt;set $enemyarousal to 0&gt;&gt; /* DoL+: seduction outside combat adds to this before any combat initialises it */
 	&lt;&lt;set $semenpuddle to 0&gt;&gt;
 	&lt;&lt;set $eventskip to 0&gt;&gt;
 	&lt;&lt;set $menu to 0&gt;&gt;
@@ -243711,13 +243734,13 @@ Poppy keeps gazing at the lake while waiting for you to speak.
 		&lt;br&gt;&lt;br&gt;
 		&quot;How adorable,&quot; Poppy coos. &lt;&lt;npcincr Poppy love 5&gt;&gt;&lt;&lt;gglove&gt;&gt;&lt;&lt;npcincr Poppy patience 5&gt;&gt;&lt;&lt;gpatience&gt;&gt;
 		&lt;br&gt;&lt;br&gt;
-		&quot;Poppy flowers for the &lt;&lt;personsimple&gt;&gt; named after them. I will make sure this precious thing has a place it can bloom on beautifully.&quot;
+		&quot;Poppy flowers for the &lt;&lt;personSimple&gt;&gt; named after them. I will make sure this precious thing has a place it can bloom on beautifully.&quot;
 		&lt;&lt;tending_give $gift -12&gt;&gt;
 		&lt;&lt;set $daily.giftedFood.Poppy to $gift&gt;&gt;
 	&lt;&lt;else&gt;&gt;
 		You hold out a bouquet of _gifted.
 		&lt;br&gt;&lt;br&gt;
-		&quot;Flowers? You certainly know how to make a &lt;&lt;personsimple&gt;&gt;&#39;s heart flutter.&quot;
+		&quot;Flowers? You certainly know how to make a &lt;&lt;personSimple&gt;&gt;&#39;s heart flutter.&quot;
 		&lt;br&gt;&lt;br&gt;
 		Poppy smiles as &lt;&lt;he&gt;&gt; accepts your bouquet of _gifted. &lt;&lt;npcincr Poppy love 2&gt;&gt;&lt;&lt;glove&gt;&gt;
 		&lt;&lt;tending_give $gift -12&gt;&gt;
@@ -246183,13 +246206,13 @@ Flowers:&lt;br&gt;
 	&lt;&lt;elseif $gift is &quot;poppy&quot;&gt;&gt;
 		&quot;How adorable,&quot; Poppy coos. &lt;&lt;npcincr Poppy love 5&gt;&gt;&lt;&lt;gglove&gt;&gt;&lt;&lt;npcincr Poppy patience 5&gt;&gt;&lt;&lt;glove&gt;&gt;
 		&lt;br&gt;&lt;br&gt;
-		&quot;Poppy flowers for the &lt;&lt;personsimple&gt;&gt; named after them. I will make sure this precious thing has a place where it can bloom beautifully.&quot;
+		&quot;Poppy flowers for the &lt;&lt;personSimple&gt;&gt; named after them. I will make sure this precious thing has a place where it can bloom beautifully.&quot;
 		&lt;br&gt;&lt;br&gt;
 		You feel &lt;&lt;him&gt;&gt; press a small kiss on your cheeks before leaving to place the poppies near the window with &lt;&lt;his&gt;&gt; own.
 		&lt;&lt;tending_give $gift -12&gt;&gt;
 		&lt;&lt;set $daily.giftedFood.Poppy to $gift&gt;&gt;
 	&lt;&lt;else&gt;&gt;
-		&quot;Flowers? You certainly khow how to make a &lt;&lt;personsimple&gt;&gt;&#39;s heart flutter.&quot;
+		&quot;Flowers? You certainly khow how to make a &lt;&lt;personSimple&gt;&gt;&#39;s heart flutter.&quot;
 		&lt;br&gt;&lt;br&gt;
 		You feel &lt;&lt;him&gt;&gt; press a small kiss on your cheek before leaving to find something to place the $gifted in. &lt;&lt;npcincr Poppy love 2&gt;&gt;&lt;&lt;glove&gt;&gt;
 		&lt;&lt;tending_give $gift -12&gt;&gt;
@@ -506487,7 +506510,7 @@ You meet with a small group of fellow &lt;&lt;beastsplural&gt;&gt; and leave tow
 &lt;&lt;link [[Go back to your post|Hive Animal Hunting Give Up]]&gt;&gt;&lt;&lt;endevent&gt;&gt;&lt;&lt;/link&gt;&gt;</tw-passagedata><tw-passagedata pid="2268" name="Hive Animal Hunting Chase Observer 1" tags="" position="975,28350" size="100,100">&lt;&lt;tiredness +3&gt;&gt;
 &lt;&lt;if $athleticsSuccess&gt;&gt;
 	&lt;&lt;set $TaylorChase to 1&gt;&gt;
-	You chase the presence through the forest before tackling them to the ground. It&#39;s a younger &lt;&lt;personsimple&gt;&gt; who looks to be around your age. &lt;&lt;he&gt;&gt; looks frightened as &lt;&lt;he&gt;&gt; struggles uselessly. &quot;Please let me go&quot; &lt;&lt;he&gt;&gt; pleads &quot;I don&#39;t mean you any harm.&quot;
+	You chase the presence through the forest before tackling them to the ground. It&#39;s a younger &lt;&lt;personSimple&gt;&gt; who looks to be around your age. &lt;&lt;he&gt;&gt; looks frightened as &lt;&lt;he&gt;&gt; struggles uselessly. &quot;Please let me go&quot; &lt;&lt;he&gt;&gt; pleads &quot;I don&#39;t mean you any harm.&quot;
 	&lt;br&gt;&lt;br&gt;
 
 	&lt;&lt;if C.npc.Taylor.gender is &quot;m&quot;&gt;&gt;
@@ -506511,7 +506534,7 @@ You meet with a small group of fellow &lt;&lt;beastsplural&gt;&gt; and leave tow
 &lt;br&gt;&lt;br&gt;
 
 &lt;&lt;link [[Next|Hive Entrance]]&gt;&gt;&lt;&lt;/link&gt;&gt;&lt;&lt;endevent&gt;&gt;&lt;&lt;pass 540&gt;&gt;</tw-passagedata><tw-passagedata pid="2271" name="Hive Animal Hunting Chase Observer 2" tags="" position="100,28475" size="100,100">&lt;&lt;tiredness +3&gt;&gt;
-You chase the presence through the forest before tackling them to the ground. It&#39;s the same &lt;&lt;personsimple&gt;&gt; as last time. &lt;&lt;he&gt;&gt; looks shocked as &lt;&lt;he&gt;&gt; looks at you. &quot;It&#39;s you again&quot; &lt;&lt;he&gt;&gt; notices &quot;Please let me go again I really mean no harm.&quot;
+You chase the presence through the forest before tackling them to the ground. It&#39;s the same &lt;&lt;personSimple&gt;&gt; as last time. &lt;&lt;he&gt;&gt; looks shocked as &lt;&lt;he&gt;&gt; looks at you. &quot;It&#39;s you again&quot; &lt;&lt;he&gt;&gt; notices &quot;Please let me go again I really mean no harm.&quot;
 &lt;br&gt;&lt;br&gt;
 
 &lt;&lt;if C.npc.Taylor.gender is &quot;m&quot;&gt;&gt;
@@ -705828,7 +705851,7 @@ You look through the cabinets.&lt;br&gt;&lt;br&gt;
 	&lt;&lt;else&gt;&gt;
 		&lt;&lt;generatey1&gt;&gt;&lt;&lt;generatey2&gt;&gt;
 		You are in the middle of taking &lt;&lt;recipe_name $phase&gt;&gt;, when you hear someone coming in. You turn to see a &lt;&lt;person1&gt;&gt;&lt;&lt;person&gt;&gt; and a &lt;&lt;person2&gt;&gt;&lt;&lt;person&gt;&gt; staring at you.&lt;br&gt;
-		&quot;W-what are you doing? I hope you&#39;re not stealing!&quot; The &lt;&lt;person&gt;&gt; says, but the second &lt;&lt;person1&gt;&gt;&lt;&lt;personsimple&gt;&gt; hushes &lt;&lt;person2&gt;&gt;&lt;&lt;him&gt;&gt; down.&lt;br&gt;
+		&quot;W-what are you doing? I hope you&#39;re not stealing!&quot; The &lt;&lt;person&gt;&gt; says, but the second &lt;&lt;person1&gt;&gt;&lt;&lt;personSimple&gt;&gt; hushes &lt;&lt;person2&gt;&gt;&lt;&lt;him&gt;&gt; down.&lt;br&gt;
 		&quot;Shhh, you wanna get &lt;&lt;pher&gt;&gt; in trouble? &lt;&lt;pShe&gt;&gt; probably needs money, you know Bailey&quot;&lt;br&gt;
 		&quot;R-right&quot;
 		They turn around and leave before giving you a chance to explain yourself. They didn&#39;t rat on you, but you coould see the disappointment in their eyes.&lt;&lt;hope -5&gt;&gt;&lt;&lt;lllhope&gt;&gt;&lt;br&gt;&lt;br&gt;
@@ -718444,7 +718467,7 @@ You hear the drums start again somewhere behind you as you walk away.
 &lt;&lt;generateRole 2 0 &quot;islander&quot;&gt;&gt;&lt;&lt;generateRole 3 0 &quot;islander&quot;&gt;&gt;&lt;&lt;person3&gt;&gt;
 The drums don&#39;t start. That is the first thing you notice.
 &lt;br&gt;&lt;br&gt;
-No masked person steps forward with leaves and a knife. Instead, the crowd shifts. Murmurs pass through it with something lower and hungrier. A group of &lt;&lt;personsimple&gt;&gt;s steps out from the front of the line, and the higher-ranked islanders around them
+No masked person steps forward with leaves and a knife. Instead, the crowd shifts. Murmurs pass through it with something lower and hungrier. A group of &lt;&lt;personSimple&gt;&gt;s steps out from the front of the line, and the higher-ranked islanders around them
 &lt;&lt;if $islander_language gte 100&gt;&gt;
 	glance at each other. &quot;Again,&quot; one mutters. &quot;They&#39;re going to try again.&quot;
 	&lt;br&gt;
@@ -718529,7 +718552,7 @@ The &lt;&lt;person3&gt;&gt;&lt;&lt;person&gt;&gt; is still before you, breath ra
 &lt;br&gt;&lt;br&gt;
 It isn&#39;t the quiet of the drums stopping because the drums weren&#39;t even being played. This is the quiet of a room when somebody senior walks in.
 &lt;br&gt;&lt;br&gt;
-A &lt;&lt;person5&gt;&gt;&lt;&lt;personsimple&gt;&gt; in a hooded robe steps out from the shadow of the arch. &lt;&lt;He&gt;&gt; wears no mask. 
+A &lt;&lt;person5&gt;&gt;&lt;&lt;personSimple&gt;&gt; in a hooded robe steps out from the shadow of the arch. &lt;&lt;He&gt;&gt; wears no mask. 
 The islanders part for &lt;&lt;him&gt;&gt; without being asked; the masked ones, the ones currently crowding you. &lt;&lt;His&gt;&gt; eyes are the only thing in the courtyard that seems older than the stones.
 &lt;br&gt;&lt;br&gt;
 &lt;&lt;He&gt;&gt; looks at the &lt;&lt;person3&gt;&gt;&lt;&lt;person&gt;&gt;. &lt;&lt;He&gt;&gt; does not raise &lt;&lt;his&gt;&gt; voice when talking.
@@ -718549,14 +718572,14 @@ The islanders part for &lt;&lt;him&gt;&gt; without being asked; the masked ones,
 &lt;br&gt;&lt;br&gt;
 The ropes loosen. The crowd backs away, heads lowered, some of them whispering what might be apologies as they retreat.
 &lt;br&gt;&lt;br&gt;
-The hooded &lt;&lt;person5&gt;&gt;&lt;&lt;personsimple&gt;&gt; looks at you for the first time. &lt;&lt;His&gt;&gt; expression doesn&#39;t change. &lt;&lt;He&gt;&gt; lifts one hand and tilts &lt;&lt;his&gt;&gt; head toward the corridor &lt;&lt;he&gt;&gt; came from.
+The hooded &lt;&lt;person5&gt;&gt;&lt;&lt;personSimple&gt;&gt; looks at you for the first time. &lt;&lt;His&gt;&gt; expression doesn&#39;t change. &lt;&lt;He&gt;&gt; lifts one hand and tilts &lt;&lt;his&gt;&gt; head toward the corridor &lt;&lt;he&gt;&gt; came from.
 &lt;br&gt;&lt;br&gt;
 &lt;i&gt;Which means follow.&lt;/i&gt;
 &lt;br&gt;&lt;br&gt;
 &lt;&lt;unbind&gt;&gt;&lt;&lt;leg_unbind&gt;&gt;
 &lt;&lt;link [[Follow|Island Defeat Dragon Follow]]&gt;&gt;&lt;&lt;endcombat&gt;&gt;&lt;&lt;/link&gt;&gt;</tw-passagedata><tw-passagedata pid="8559" name="Island Defeat Dragon Follow" tags="" position="1100,106975" size="100,100">&lt;&lt;effects&gt;&gt;
 &lt;&lt;loadNPC 0 &quot;waterdragon_elder&quot;&gt;&gt;&lt;&lt;person1&gt;&gt;
-You follow the &lt;&lt;personsimple&gt;&gt; through corridors you weren&#39;t carried through. These are older than the rest of the ruined walls that were fitted stone before the castle above them fell, floors polished by centuries of bare feet.
+You follow the &lt;&lt;personSimple&gt;&gt; through corridors you weren&#39;t carried through. These are older than the rest of the ruined walls that were fitted stone before the castle above them fell, floors polished by centuries of bare feet.
 &lt;br&gt;&lt;br&gt;
 The &lt;&lt;person&gt;&gt; doesn&#39;t speak. &lt;&lt;His&gt;&gt; robe carries over the stone. Torches in brackets flare as you pass them, then gutter low again behind you, as though the light itself is reluctant to linger.
 &lt;br&gt;&lt;br&gt;
@@ -718647,7 +718670,7 @@ You arrive at a narrow staircase, a sheer drop on either side.
 At last, you arrive at even ground. The dark seems to press in, preventing the &lt;&lt;persons&gt;&gt; torchlight from reaching more than a dozen feet in any direction, but &lt;&lt;his&gt;&gt; steps are assured.
 &lt;br&gt;&lt;br&gt;
 &quot;Sire,&quot; &lt;&lt;he&gt;&gt; says, coming to a halt beside a brazier. You can&#39;t see who &lt;&lt;he&gt;&gt; addresses, until &lt;&lt;he&gt;&gt; shoves the torch into the vessel beside &lt;&lt;him&gt;&gt;. 
-The firelight illuminates a &lt;&lt;person2&gt;&gt;&lt;&lt;personsimple&gt;&gt;, lying still as a statue, arms clasped at &lt;&lt;his&gt;&gt; breast above the hilt of a gigantic, gilded spear.
+The firelight illuminates a &lt;&lt;person2&gt;&gt;&lt;&lt;personSimple&gt;&gt;, lying still as a statue, arms clasped at &lt;&lt;his&gt;&gt; breast above the hilt of a gigantic, gilded spear.
 &lt;br&gt;&lt;br&gt;
 As you look closer, you notice the figure&#39;s chest rising and falling, as if asleep.
 &lt;br&gt;&lt;br&gt;
@@ -718665,7 +718688,7 @@ As you look closer, you notice the figure&#39;s chest rising and falling, as if 
 &lt;&lt;loadNPC 4 &quot;waterdragon_elder&quot;&gt;&gt;&lt;&lt;person5&gt;&gt;
 The masked islanders don&#39;t even try, this time. The &lt;&lt;person1&gt;&gt;&lt;&lt;person&gt;&gt; and &lt;&lt;person2&gt;&gt;&lt;&lt;person&gt;&gt; glance at each other as they set you upright and then look past you, to the arch.
 &lt;br&gt;&lt;br&gt;
-&lt;&lt;person5&gt;&gt;&lt;&lt;He&gt;&gt; is already there. The hooded &lt;&lt;personsimple&gt;&gt;, the Elder. &lt;&lt;He&gt;&gt; must have been told the moment you were taken. &lt;&lt;He&gt;&gt; lifts one hand. The crowd parts without a sound.
+&lt;&lt;person5&gt;&gt;&lt;&lt;He&gt;&gt; is already there. The hooded &lt;&lt;personSimple&gt;&gt;, the Elder. &lt;&lt;He&gt;&gt; must have been told the moment you were taken. &lt;&lt;He&gt;&gt; lifts one hand. The crowd parts without a sound.
 &lt;br&gt;&lt;br&gt;
 &quot;Come,&quot; &lt;&lt;he&gt;&gt; says simply. &quot;The tea is already on.&quot;
 &lt;br&gt;&lt;br&gt;
@@ -741863,7 +741886,7 @@ You unroll the red moon painting and show it to Winter. &lt;&lt;His&gt;&gt; eyes
 			&quot;I could tell it was stolen,&quot; you say plainly. &quot;Since it was stolen before, I figured it&#39;s proper place is in the museum.&quot;
 		&lt;&lt;case &quot;bratty&quot;&gt;&gt;
 			&lt;&lt;if $speech_attitude_special is &quot;cruel&quot;&gt;&gt;
-				&quot;Stole it, what else?&quot; you chuckle. &quot;Don&#39;t worry, old &lt;&lt;personsimple&gt;&gt;, it had &#39;already stolen&#39; written all over it. So I took it.&quot;
+				&quot;Stole it, what else?&quot; you chuckle. &quot;Don&#39;t worry, old &lt;&lt;personSimple&gt;&gt;, it had &#39;already stolen&#39; written all over it. So I took it.&quot;
 			&lt;&lt;else&gt;&gt;
 				&quot;Stole it,&quot; you say plainly. &quot;I&#39;m not the criminal here, though. It has &#39;already stolen&#39; written all over it.&quot;
 			&lt;&lt;/if&gt;&gt;
@@ -968092,7 +968115,7 @@ You down the glass almost in one go, listening to the waves as you watch the tid
 		&quot;I don&#39;t know how you did it, but thank you.&quot; &lt;&lt;He&gt;&gt; kisses you on the cheek.
 		&lt;&lt;glove&gt;&gt;&lt;&lt;npcincr Robin love 1&gt;&gt;
 	&lt;&lt;/if&gt;&gt;
-	&lt;&lt;ltrauma&gt;&gt;&lt;&lt;lstress&gt;&gt;&lt;&lt;trauma -3&gt;&gt;&lt;&lt;stress -6&gt;&gt;&lt;&lt;set $robinmoney += Math.round(5 * (1 + (($beauty / 5000) + (fameTotal() / 2000))))&gt;&gt;
+	&lt;&lt;ltrauma&gt;&gt;&lt;&lt;lstress&gt;&gt;&lt;&lt;trauma -3&gt;&gt;&lt;&lt;stress -6&gt;&gt;&lt;&lt;set $robin.money.savings += Math.round(5 * (1 + (($beauty / 5000) + (fameTotal() / 2000))))&gt;&gt;
 	&lt;br&gt;&lt;br&gt;
 	&lt;&lt;lemonade_stand_options&gt;&gt;
 &lt;&lt;elseif 1 + (($beauty / 5000) + (fameTotal() / 2000)) gte 6&gt;&gt;
@@ -1008479,7 +1008502,7 @@ The &lt;&lt;person&gt;&gt; seems hesitant.
 &lt;br&gt;
 &quot;Didn&#39;t you hear &lt;&lt;pher&gt;&gt;? Get the fuck over here!&quot; Whitney shouts with a smirk on &lt;&lt;person1&gt;&gt;&lt;&lt;his&gt;&gt; face.
 &lt;br&gt;&lt;br&gt;
-As you envelop Whitney in a hug, you adjust your stance to subtly make space for the &lt;&lt;person2&gt;&gt;&lt;&lt;personsimple&gt;&gt;, a gesture that shows your welcoming nature. The &lt;&lt;person&gt;&gt; rushes over, a wide smile on &lt;&lt;his&gt;&gt; face.
+As you envelop Whitney in a hug, you adjust your stance to subtly make space for the &lt;&lt;person2&gt;&gt;&lt;&lt;personSimple&gt;&gt;, a gesture that shows your welcoming nature. The &lt;&lt;person&gt;&gt; rushes over, a wide smile on &lt;&lt;his&gt;&gt; face.
 You feel the warmth of both their bodies pressing against yours. &lt;&lt;arousal 1000&gt;&gt;&lt;&lt;ggarousal&gt;&gt;
 &lt;br&gt;&lt;br&gt;
 
