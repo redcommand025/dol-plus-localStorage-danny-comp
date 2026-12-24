@@ -17454,7 +17454,7 @@ html[data-init=loading] #dol-load-status{display:block;position:relative;top:25%
 /* Stay above the password gate (z-index 999999) so "Starting the game" is visible until SugarCube removes the loading screen. */
 html[data-init=loading] #init-screen{z-index:1000000}
 </style>
-<script id="dol-load-progress" data-dol-html-bytes="0062757370">
+<script id="dol-load-progress" data-dol-html-bytes="0062757358">
 /* Loading screen text and real download progress.
    The game is one large HTML document. While it streams in, the parser adds nodes to the DOM as bytes
    arrive, so the amount parsed so far (measured from the DOM) tracks the amount downloaded.
@@ -99152,7 +99152,7 @@ Renderer.CanvasModels.main = {
 					setup: { type: [] },
 				}
 			},
-			//DecoMod
+			// DecoMod
 			"background_image_type1": "",
 			"foreground_image_type1": "",
 			"background_image_type2": "",
@@ -100114,7 +100114,7 @@ Renderer.CanvasModels.main = {
 			filters: ["tan"],
 
 			srcfn(options) {
-				return `img/face/${options.facestyle}/${options.facevariant}/blush/blush-${options.blush}.png`;
+				return `img/face/${options.facestyle}/${options.facevariant}/blush-${options.blush}.png`;
 			},
 			showfn(options) {
 				return options.show_face && options.blush > 0 && !options.freckles;
@@ -100425,7 +100425,7 @@ Renderer.CanvasModels.main = {
 			srcfn(options) {
 				if (!options.penis_parasite.includes("ear-slime")) return `img/body/parasites/${options.penis_parasite}.png`;
 				const folder = options.balls ? "penis" : "penis-no-balls";
-				return `img/body/parasite/${folder}/${options.penis_parasite}.png`;
+				return `img/body/${folder}/${options.penis_parasite}.png`;
 			},
 			showfn(options) {
 				return options.crotch_visible && !!options.penis && !!options.penis_parasite && !playerHasStrapon();
@@ -101971,7 +101971,7 @@ Renderer.CanvasModels.main = {
 			animation: "idle",
 
 			srcfn(options) {
-				let writing = setup.bodywriting[options.writing_breasts];
+				const writing = setup.bodywriting[options.writing_breasts];
 				if ((!writing.sprites || writing.sprites.length == 0)
 					&& writing.type === "text" && options.breast_size >= 2) {
 					return `img/bodywriting/text/default/breasts-${options.breast_size}.png`;
